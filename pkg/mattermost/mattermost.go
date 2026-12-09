@@ -307,7 +307,7 @@ func GenerateDeployment(mattermost *mattermostv1alpha1.ClusterInstallation, dbIn
 		)
 	}
 
-	envVarGeneral := generalMattermostEnvVars(siteURLFromHost(ingressName))
+	envVarGeneral := generalMattermostEnvVars(siteURLFromHost(ingressName), mattermost.Spec.Replicas > 1)
 
 	valueSize := strconv.Itoa(defaultMaxFileSize * sizeMB)
 	if !mattermost.Spec.UseServiceLoadBalancer {

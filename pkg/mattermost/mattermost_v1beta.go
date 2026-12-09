@@ -337,7 +337,7 @@ func GenerateDeploymentV1Beta(mattermost *mmv1beta.Mattermost, db DatabaseConfig
 	}
 
 	// General settings
-	envVarGeneral := generalMattermostEnvVars(siteURLFromHost(ingressHost))
+	envVarGeneral := generalMattermostEnvVars(siteURLFromHost(ingressHost), isClustered(mattermost))
 
 	// Determine max file size
 	bodySize := strconv.Itoa(defaultMaxFileSize * sizeMB)
@@ -488,6 +488,16 @@ func GenerateDeploymentV1Beta(mattermost *mmv1beta.Mattermost, db DatabaseConfig
 			},
 		},
 	}
+}
+
+// isClustered reports whether the installation runs more than one Mattermost
+// node: several app replicas, or app pods plus a dedicated job server.
+func isClustered(mattermost *mmv1beta.Mattermost) bool {
+	if mattermost.Spec.JobServer != nil && mattermost.Spec.JobServer.DedicatedJobServer {
+		return true
+	}
+
+	return mattermost.Spec.Replicas != nil && *mattermost.Spec.Replicas > 1
 }
 
 // GenerateJobServerDeploymentV1Beta returns the deployment for Mattermost app dedicated job server.

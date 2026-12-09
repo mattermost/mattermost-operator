@@ -296,8 +296,6 @@ func TestGenerateDeployment(t *testing.T) {
 			assertEnvVarExists(t, "MM_METRICSSETTINGS_LISTENADDRESS", mattermostAppContainer.Env)
 			assertEnvVarExists(t, "MM_METRICSSETTINGS_ENABLE", mattermostAppContainer.Env)
 			assertEnvVarExists(t, "MM_PLUGINSETTINGS_ENABLEUPLOADS", mattermostAppContainer.Env)
-			assertEnvVarExists(t, "MM_CLUSTERSETTINGS_ENABLE", mattermostAppContainer.Env)
-			assertEnvVarExists(t, "MM_CLUSTERSETTINGS_CLUSTERNAME", mattermostAppContainer.Env)
 			assertEnvVarExists(t, "MM_FILESETTINGS_MAXFILESIZE", mattermostAppContainer.Env)
 			assertEnvVarExists(t, "MM_INSTALL_TYPE", mattermostAppContainer.Env)
 
@@ -344,6 +342,34 @@ func TestGenerateDeployment(t *testing.T) {
 
 		assertEnvVarEqual(t, "MM_SERVICESETTINGS_SITEURL", "https://my-mattermost.com", mattermostAppContainer.Env)
 	})
+}
+
+func TestGenerateDeployment_ClusterSettings(t *testing.T) {
+	for _, tt := range []struct {
+		replicas  int32
+		clustered bool
+	}{
+		{replicas: 0},
+		{replicas: 1},
+		{replicas: 2, clustered: true},
+	} {
+		t.Run(fmt.Sprintf("%d replicas", tt.replicas), func(t *testing.T) {
+			mattermost := &mattermostv1alpha1.ClusterInstallation{
+				Spec: mattermostv1alpha1.ClusterInstallationSpec{Replicas: tt.replicas},
+			}
+
+			deployment := GenerateDeployment(mattermost, &database.Info{}, "", "", "service-account", "", "")
+			env := mattermost.GetMattermostAppContainerFromDeployment(deployment).Env
+
+			if tt.clustered {
+				assertEnvVarExists(t, "MM_CLUSTERSETTINGS_ENABLE", env)
+				assertEnvVarExists(t, "MM_CLUSTERSETTINGS_CLUSTERNAME", env)
+			} else {
+				assertEnvVarNotExist(t, "MM_CLUSTERSETTINGS_ENABLE", env)
+				assertEnvVarNotExist(t, "MM_CLUSTERSETTINGS_CLUSTERNAME", env)
+			}
+		})
+	}
 }
 
 func TestGenerateRBACResources(t *testing.T) {
