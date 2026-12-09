@@ -389,6 +389,58 @@ func TestGenerateJobServerDeployment_V1Beta(t *testing.T) {
 	assert.Equal(t, []string{"mattermost", "jobserver"}, jobServerdeployment.Spec.Template.Spec.Containers[0].Command)
 }
 
+func TestGenerateDeployment_V1Beta_ClusterSettings(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		replicas  *int32
+		jobServer *mmv1beta.JobServer
+		env       []corev1.EnvVar
+		clustered bool
+	}{
+		{name: "replicas unset", replicas: nil},
+		{name: "single replica", replicas: utils.NewInt32(1)},
+		{name: "single replica, job server not dedicated", replicas: utils.NewInt32(1), jobServer: &mmv1beta.JobServer{}},
+		{name: "two replicas", replicas: utils.NewInt32(2), clustered: true},
+		{name: "single replica with dedicated job server", replicas: utils.NewInt32(1), jobServer: &mmv1beta.JobServer{DedicatedJobServer: true}, clustered: true},
+		{
+			name:     "mattermostEnv override wins",
+			replicas: utils.NewInt32(2),
+			env:      []corev1.EnvVar{{Name: "MM_CLUSTERSETTINGS_ENABLE", Value: "false"}},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			mattermost := &mmv1beta.Mattermost{
+				ObjectMeta: metav1.ObjectMeta{Name: "test"},
+				Spec: mmv1beta.MattermostSpec{
+					Replicas:      tt.replicas,
+					JobServer:     tt.jobServer,
+					MattermostEnv: tt.env,
+				},
+			}
+			fileStore := NewOperatorManagedFileStoreInfo(mattermost, "minio-secret", "http://minio")
+
+			deployments := []*appsv1.Deployment{GenerateDeploymentV1Beta(mattermost, &MySQLDBConfig{}, fileStore, "test", "", "service-account", "")}
+			if tt.jobServer != nil && tt.jobServer.DedicatedJobServer {
+				deployments = append(deployments, GenerateJobServerDeploymentV1Beta(mattermost, &MySQLDBConfig{}, fileStore, "test", "", "service-account", ""))
+			}
+
+			for _, deployment := range deployments {
+				env := deployment.Spec.Template.Spec.Containers[0].Env
+				switch {
+				case tt.env != nil:
+					assertEnvVarEqual(t, "MM_CLUSTERSETTINGS_ENABLE", "false", env)
+				case tt.clustered:
+					assertEnvVarEqual(t, "MM_CLUSTERSETTINGS_ENABLE", "true", env)
+					assertEnvVarEqual(t, "MM_CLUSTERSETTINGS_CLUSTERNAME", "production", env)
+				default:
+					assertEnvVarNotExist(t, "MM_CLUSTERSETTINGS_ENABLE", env)
+					assertEnvVarNotExist(t, "MM_CLUSTERSETTINGS_CLUSTERNAME", env)
+				}
+			}
+		})
+	}
+}
+
 func TestGenerateDeployment_V1Beta(t *testing.T) {
 	tests := []struct {
 		name            string
@@ -886,8 +938,6 @@ func TestGenerateDeployment_V1Beta(t *testing.T) {
 			assertEnvVarExists(t, "MM_METRICSSETTINGS_LISTENADDRESS", mattermostAppContainer.Env)
 			assertEnvVarExists(t, "MM_METRICSSETTINGS_ENABLE", mattermostAppContainer.Env)
 			assertEnvVarExists(t, "MM_PLUGINSETTINGS_ENABLEUPLOADS", mattermostAppContainer.Env)
-			assertEnvVarExists(t, "MM_CLUSTERSETTINGS_ENABLE", mattermostAppContainer.Env)
-			assertEnvVarExists(t, "MM_CLUSTERSETTINGS_CLUSTERNAME", mattermostAppContainer.Env)
 			assertEnvVarExists(t, "MM_FILESETTINGS_MAXFILESIZE", mattermostAppContainer.Env)
 			assertEnvVarExists(t, "MM_INSTALL_TYPE", mattermostAppContainer.Env)
 
