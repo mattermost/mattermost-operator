@@ -346,17 +346,32 @@ func TestGenerateDeployment(t *testing.T) {
 
 func TestGenerateDeployment_ClusterSettings(t *testing.T) {
 	for _, tt := range []struct {
-		replicas  int32
+		name      string
+		spec      mattermostv1alpha1.ClusterInstallationSpec
 		clustered bool
 	}{
-		{replicas: 0},
-		{replicas: 1},
-		{replicas: 2, clustered: true},
+		{name: "no replicas", spec: mattermostv1alpha1.ClusterInstallationSpec{Replicas: 0}},
+		{name: "single replica", spec: mattermostv1alpha1.ClusterInstallationSpec{Replicas: 1}},
+		{name: "two replicas", spec: mattermostv1alpha1.ClusterInstallationSpec{Replicas: 2}, clustered: true},
+		{
+			name: "single replica with canary",
+			spec: mattermostv1alpha1.ClusterInstallationSpec{
+				Replicas: 1,
+				Canary:   mattermostv1alpha1.Canary{Enable: true},
+			},
+			clustered: true,
+		},
+		{
+			name: "single replica with blue/green",
+			spec: mattermostv1alpha1.ClusterInstallationSpec{
+				Replicas:  1,
+				BlueGreen: mattermostv1alpha1.BlueGreen{Enable: true},
+			},
+			clustered: true,
+		},
 	} {
-		t.Run(fmt.Sprintf("%d replicas", tt.replicas), func(t *testing.T) {
-			mattermost := &mattermostv1alpha1.ClusterInstallation{
-				Spec: mattermostv1alpha1.ClusterInstallationSpec{Replicas: tt.replicas},
-			}
+		t.Run(tt.name, func(t *testing.T) {
+			mattermost := &mattermostv1alpha1.ClusterInstallation{Spec: tt.spec}
 
 			deployment := GenerateDeployment(mattermost, &database.Info{}, "", "", "service-account", "", "")
 			env := mattermost.GetMattermostAppContainerFromDeployment(deployment).Env
