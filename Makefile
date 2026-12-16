@@ -15,8 +15,8 @@ BUILD_IMAGE = golang:$(GOLANG_VERSION)
 BASE_IMAGE = gcr.io/distroless/static:nonroot
 
 ## FIPS Docker Build Versions
-BUILD_IMAGE_FIPS = cgr.dev/mattermost.com/go-openssl-fips:1.27.3.1@sha256:51de9973d748afc82fb0140b9ec65d576ed8840f70300e9ea24535919933773f
-BASE_IMAGE_FIPS = cgr.dev/mattermost.com/glibc-openssl-fips:16.2.0@sha256:55467e459871dbc200cb303491dd2524d06e5a13e0c098b6a4c49c1b96501b5d
+BUILD_IMAGE_FIPS = cgr.dev/mattermost.com/go-openssl-fips:1.27.5.1@sha256:67067eef9ac9ff15a2b290ad2fc59ccbf856aa0cc6b037ddb2da40e22527d204
+BASE_IMAGE_FIPS = cgr.dev/mattermost.com/glibc-openssl-fips:16.2.0@sha256:ebe88ce3b48982434ed464ff18f783dcbd4b46d9c2bdd67ecc22da2d381b855e
 
 ################################################################################
 
@@ -81,7 +81,7 @@ KIND_CONFIG_FILE ?= kind-config-amd64.yaml
 TOOLS_BIN_DIR := $(abspath bin)
 
 SHADOW_BIN := shadow
-SHADOW_VER := v0.52.0
+SHADOW_VER := v0.54.0
 SHADOW_GEN := $(TOOLS_BIN_DIR)/$(SHADOW_BIN)
 
 OPENAPI_VER := $(shell go list -m -f '{{.Version}}' k8s.io/kube-openapi)
