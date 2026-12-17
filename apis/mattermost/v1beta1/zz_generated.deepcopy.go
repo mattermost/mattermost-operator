@@ -444,7 +444,7 @@ func (in *MattermostSpec) DeepCopyInto(out *MattermostSpec) {
 	if in.JobServer != nil {
 		in, out := &in.JobServer, &out.JobServer
 		*out = new(JobServer)
-		**out = **in
+		(*in).DeepCopyInto(*out)
 	}
 	in.PodExtensions.DeepCopyInto(&out.PodExtensions)
 	if in.ResourcePatch != nil {
