@@ -296,8 +296,6 @@ func TestGenerateDeployment(t *testing.T) {
 			assertEnvVarExists(t, "MM_METRICSSETTINGS_LISTENADDRESS", mattermostAppContainer.Env)
 			assertEnvVarExists(t, "MM_METRICSSETTINGS_ENABLE", mattermostAppContainer.Env)
 			assertEnvVarExists(t, "MM_PLUGINSETTINGS_ENABLEUPLOADS", mattermostAppContainer.Env)
-			assertEnvVarExists(t, "MM_CLUSTERSETTINGS_ENABLE", mattermostAppContainer.Env)
-			assertEnvVarExists(t, "MM_CLUSTERSETTINGS_CLUSTERNAME", mattermostAppContainer.Env)
 			assertEnvVarExists(t, "MM_FILESETTINGS_MAXFILESIZE", mattermostAppContainer.Env)
 			assertEnvVarExists(t, "MM_INSTALL_TYPE", mattermostAppContainer.Env)
 
@@ -344,6 +342,49 @@ func TestGenerateDeployment(t *testing.T) {
 
 		assertEnvVarEqual(t, "MM_SERVICESETTINGS_SITEURL", "https://my-mattermost.com", mattermostAppContainer.Env)
 	})
+}
+
+func TestGenerateDeployment_ClusterSettings(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		spec      mattermostv1alpha1.ClusterInstallationSpec
+		clustered bool
+	}{
+		{name: "no replicas", spec: mattermostv1alpha1.ClusterInstallationSpec{Replicas: 0}},
+		{name: "single replica", spec: mattermostv1alpha1.ClusterInstallationSpec{Replicas: 1}},
+		{name: "two replicas", spec: mattermostv1alpha1.ClusterInstallationSpec{Replicas: 2}, clustered: true},
+		{
+			name: "single replica with canary",
+			spec: mattermostv1alpha1.ClusterInstallationSpec{
+				Replicas: 1,
+				Canary:   mattermostv1alpha1.Canary{Enable: true},
+			},
+			clustered: true,
+		},
+		{
+			name: "single replica with blue/green",
+			spec: mattermostv1alpha1.ClusterInstallationSpec{
+				Replicas:  1,
+				BlueGreen: mattermostv1alpha1.BlueGreen{Enable: true},
+			},
+			clustered: true,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			mattermost := &mattermostv1alpha1.ClusterInstallation{Spec: tt.spec}
+
+			deployment := GenerateDeployment(mattermost, &database.Info{}, "", "", "service-account", "", "")
+			env := mattermost.GetMattermostAppContainerFromDeployment(deployment).Env
+
+			if tt.clustered {
+				assertEnvVarExists(t, "MM_CLUSTERSETTINGS_ENABLE", env)
+				assertEnvVarExists(t, "MM_CLUSTERSETTINGS_CLUSTERNAME", env)
+			} else {
+				assertEnvVarNotExist(t, "MM_CLUSTERSETTINGS_ENABLE", env)
+				assertEnvVarNotExist(t, "MM_CLUSTERSETTINGS_CLUSTERNAME", env)
+			}
+		})
+	}
 }
 
 func TestGenerateRBACResources(t *testing.T) {

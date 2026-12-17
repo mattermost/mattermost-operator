@@ -307,7 +307,9 @@ func GenerateDeployment(mattermost *mattermostv1alpha1.ClusterInstallation, dbIn
 		)
 	}
 
-	envVarGeneral := generalMattermostEnvVars(siteURLFromHost(ingressName))
+	// Canary and blue/green run extra deployments against the same database.
+	clustered := mattermost.Spec.Replicas > 1 || mattermost.Spec.Canary.Enable || mattermost.Spec.BlueGreen.Enable
+	envVarGeneral := generalMattermostEnvVars(siteURLFromHost(ingressName), clustered)
 
 	valueSize := strconv.Itoa(defaultMaxFileSize * sizeMB)
 	if !mattermost.Spec.UseServiceLoadBalancer {

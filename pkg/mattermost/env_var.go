@@ -6,7 +6,10 @@ import (
 	corev1 "k8s.io/api/core/v1"
 )
 
-func generalMattermostEnvVars(siteURL string) []corev1.EnvVar {
+// generalMattermostEnvVars returns the env vars every Mattermost pod gets.
+// Clustering is only enabled when the installation runs more than one
+// Mattermost node; otherwise the server default and the System Console apply.
+func generalMattermostEnvVars(siteURL string, clustered bool) []corev1.EnvVar {
 	envs := []corev1.EnvVar{
 		{
 			Name:  "MM_PLUGINSETTINGS_ENABLEUPLOADS",
@@ -21,17 +24,22 @@ func generalMattermostEnvVars(siteURL string) []corev1.EnvVar {
 			Value: ":8067",
 		},
 		{
-			Name:  "MM_CLUSTERSETTINGS_ENABLE",
-			Value: "true",
-		},
-		{
-			Name:  "MM_CLUSTERSETTINGS_CLUSTERNAME",
-			Value: "production",
-		},
-		{
 			Name:  "MM_INSTALL_TYPE",
 			Value: "kubernetes-operator",
 		},
+	}
+
+	if clustered {
+		envs = append(envs,
+			corev1.EnvVar{
+				Name:  "MM_CLUSTERSETTINGS_ENABLE",
+				Value: "true",
+			},
+			corev1.EnvVar{
+				Name:  "MM_CLUSTERSETTINGS_CLUSTERNAME",
+				Value: "production",
+			},
+		)
 	}
 
 	if siteURL != "" {
