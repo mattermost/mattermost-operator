@@ -122,9 +122,10 @@ func PrepareMattermostJobTemplate(name, namespace string, baseDeployment *appsv1
 			continue
 		}
 
-		// We dont need to validate the readiness/liveness for this short lived job.
+		// We dont need to validate the readiness/liveness/startup for this short lived job.
 		job.Spec.Template.Spec.Containers[i].LivenessProbe = nil
 		job.Spec.Template.Spec.Containers[i].ReadinessProbe = nil
+		job.Spec.Template.Spec.Containers[i].StartupProbe = nil
 
 		// We don't want the full server to start so we print the version and exit
 		job.Spec.Template.Spec.Containers[i].Args = []string{"db", "migrate"}

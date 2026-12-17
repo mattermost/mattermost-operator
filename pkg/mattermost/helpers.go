@@ -4,8 +4,19 @@ import (
 	"fmt"
 	"strconv"
 
+	mmv1beta "github.com/mattermost/mattermost-operator/apis/mattermost/v1beta1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
+)
+
+const (
+	legacyProbePath    = "/api/v4/system/ping"
+	livenessProbePath  = "/livez"
+	readinessProbePath = "/readyz"
+	startupProbePath   = "/startupz"
+
+	defaultShutdownGraceBufferSeconds = int64(15)
+	minShutdownGracePeriodSeconds     = int64(30)
 )
 
 // mergeStringMaps inserts (and overwrites) data into receiver map object from
@@ -140,6 +151,132 @@ func setProbes(customLiveness, customReadiness corev1.Probe) (*corev1.Probe, *co
 	}
 
 	return liveness, readiness
+}
+
+func applyProbeOverrides(base *corev1.Probe, custom corev1.Probe) {
+	if custom.ProbeHandler != (corev1.ProbeHandler{}) {
+		base.ProbeHandler = custom.ProbeHandler
+	}
+	if custom.InitialDelaySeconds != 0 {
+		base.InitialDelaySeconds = custom.InitialDelaySeconds
+	}
+	if custom.PeriodSeconds != 0 {
+		base.PeriodSeconds = custom.PeriodSeconds
+	}
+	if custom.TimeoutSeconds != 0 {
+		base.TimeoutSeconds = custom.TimeoutSeconds
+	}
+	if custom.FailureThreshold != 0 {
+		base.FailureThreshold = custom.FailureThreshold
+	}
+	if custom.SuccessThreshold != 0 {
+		base.SuccessThreshold = custom.SuccessThreshold
+	}
+}
+
+func isProbeConfigured(p corev1.Probe) bool {
+	return p.ProbeHandler != (corev1.ProbeHandler{}) ||
+		p.InitialDelaySeconds != 0 ||
+		p.PeriodSeconds != 0 ||
+		p.TimeoutSeconds != 0 ||
+		p.FailureThreshold != 0 ||
+		p.SuccessThreshold != 0
+}
+
+func setProbesV1Beta(probes mmv1beta.Probes) (*corev1.Probe, *corev1.Probe, *corev1.Probe) {
+	livenessPath := legacyProbePath
+	readinessPath := legacyProbePath
+	if probes.UseSplitProbes {
+		livenessPath = livenessProbePath
+		readinessPath = readinessProbePath
+	}
+
+	liveness := &corev1.Probe{
+		ProbeHandler: corev1.ProbeHandler{
+			HTTPGet: &corev1.HTTPGetAction{
+				Path: livenessPath,
+				Port: intstr.FromInt(8065),
+			},
+		},
+		InitialDelaySeconds: 10,
+		PeriodSeconds:       10,
+		FailureThreshold:    3,
+	}
+	applyProbeOverrides(liveness, probes.LivenessProbe)
+
+	readiness := &corev1.Probe{
+		ProbeHandler: corev1.ProbeHandler{
+			HTTPGet: &corev1.HTTPGetAction{
+				Path: readinessPath,
+				Port: intstr.FromInt(8065),
+			},
+		},
+		InitialDelaySeconds: 10,
+		PeriodSeconds:       5,
+		FailureThreshold:    6,
+	}
+	applyProbeOverrides(readiness, probes.ReadinessProbe)
+
+	var startup *corev1.Probe
+	if probes.UseSplitProbes || isProbeConfigured(probes.StartupProbe) {
+		startupPath := legacyProbePath
+		if probes.UseSplitProbes {
+			startupPath = startupProbePath
+		}
+		startup = &corev1.Probe{
+			ProbeHandler: corev1.ProbeHandler{
+				HTTPGet: &corev1.HTTPGetAction{
+					Path: startupPath,
+					Port: intstr.FromInt(8065),
+				},
+			},
+			InitialDelaySeconds: 10,
+			PeriodSeconds:       10,
+			FailureThreshold:    30,
+		}
+		applyProbeOverrides(startup, probes.StartupProbe)
+	}
+
+	return liveness, readiness, startup
+}
+
+func determineTerminationGracePeriodSeconds(podTemplate *mmv1beta.PodTemplate, envVars []corev1.EnvVar) *int64 {
+	if podTemplate != nil && podTemplate.TerminationGracePeriodSeconds != nil {
+		v := *podTemplate.TerminationGracePeriodSeconds
+		return &v
+	}
+
+	var delay, drain, timeout int64
+	var configured bool
+	for _, env := range envVars {
+		switch env.Name {
+		case "MM_SERVICESETTINGS_SHUTDOWNDELAYSECONDS":
+			if v, err := strconv.ParseInt(env.Value, 10, 64); err == nil && v >= 0 {
+				delay = v
+				configured = true
+			}
+		case "MM_SERVICESETTINGS_WEBSOCKETDRAINSECONDS":
+			if v, err := strconv.ParseInt(env.Value, 10, 64); err == nil && v >= 0 {
+				drain = v
+				configured = true
+			}
+		case "MM_SERVICESETTINGS_SHUTDOWNTIMEOUTSECONDS":
+			if v, err := strconv.ParseInt(env.Value, 10, 64); err == nil && v >= 0 {
+				timeout = v
+				configured = true
+			}
+		}
+	}
+
+	if !configured {
+		return nil
+	}
+
+	grace := delay + drain + timeout + defaultShutdownGraceBufferSeconds
+	if grace < minShutdownGracePeriodSeconds {
+		grace = minShutdownGracePeriodSeconds
+	}
+	return &grace
 }
 
 func siteURLFromHost(ingressHost string) string {

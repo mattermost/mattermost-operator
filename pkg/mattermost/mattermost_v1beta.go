@@ -351,10 +351,16 @@ func GenerateDeploymentV1Beta(mattermost *mmv1beta.Mattermost, db DatabaseConfig
 
 	// Apply optional job server settings
 	if mattermost.Spec.JobServer != nil && mattermost.Spec.JobServer.DedicatedJobServer {
-		envVarGeneral = append(envVarGeneral, corev1.EnvVar{
-			Name:  "MM_JOBSETTINGS_RUNJOBS",
-			Value: "false",
-		})
+		envVarGeneral = append(envVarGeneral,
+			corev1.EnvVar{
+				Name:  "MM_JOBSETTINGS_RUNJOBS",
+				Value: "false",
+			},
+			corev1.EnvVar{
+				Name:  "MM_JOBSETTINGS_RUNSCHEDULER",
+				Value: "false",
+			},
+		)
 	}
 
 	// Prepare annotations
@@ -390,7 +396,8 @@ func GenerateDeploymentV1Beta(mattermost *mmv1beta.Mattermost, db DatabaseConfig
 	maxUnavailable := intstr.FromInt(defaultMaxUnavailable)
 	maxSurge := intstr.FromInt(defaultMaxSurge)
 
-	liveness, readiness := setProbes(mattermost.Spec.Probes.LivenessProbe, mattermost.Spec.Probes.ReadinessProbe)
+	liveness, readiness, startup := setProbesV1Beta(mattermost.Spec.Probes)
+	terminationGracePeriodSeconds := determineTerminationGracePeriodSeconds(mattermost.Spec.PodTemplate, envVars)
 
 	var containerSecurityContext *corev1.SecurityContext
 	var podSecurityContext *corev1.PodSecurityContext
@@ -442,6 +449,7 @@ func GenerateDeploymentV1Beta(mattermost *mmv1beta.Mattermost, db DatabaseConfig
 			Ports:                    containerPorts,
 			ReadinessProbe:           readiness,
 			LivenessProbe:            liveness,
+			StartupProbe:             startup,
 			VolumeMounts:             volumeMounts,
 			Resources:                mattermost.Spec.Scheduling.Resources,
 			SecurityContext:          containerSecurityContext,
@@ -482,8 +490,9 @@ func GenerateDeploymentV1Beta(mattermost *mmv1beta.Mattermost, db DatabaseConfig
 					DNSPolicy:          mattermost.Spec.DNSPolicy,
 					Affinity:           mattermost.Spec.Scheduling.Affinity,
 					NodeSelector:       mattermost.Spec.Scheduling.NodeSelector,
-					Tolerations:        mattermost.Spec.Scheduling.Tolerations,
-					SecurityContext:    podSecurityContext,
+					Tolerations:                   mattermost.Spec.Scheduling.Tolerations,
+					SecurityContext:               podSecurityContext,
+					TerminationGracePeriodSeconds: terminationGracePeriodSeconds,
 				},
 			},
 		},
@@ -517,6 +526,7 @@ func GenerateJobServerDeploymentV1Beta(mattermost *mmv1beta.Mattermost, db Datab
 	mattermostContainer.Ports = nil
 	mattermostContainer.LivenessProbe = nil
 	mattermostContainer.ReadinessProbe = nil
+	mattermostContainer.StartupProbe = nil
 
 	deployment.Spec.Template.Spec.Containers = []corev1.Container{mattermostContainer}
 

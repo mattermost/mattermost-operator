@@ -382,6 +382,7 @@ func TestGenerateJobServerDeployment_V1Beta(t *testing.T) {
 	require.Len(t, jobServerdeployment.Spec.Template.Spec.Containers, 1)
 	assert.Nil(t, jobServerdeployment.Spec.Template.Spec.Containers[0].ReadinessProbe)
 	assert.Nil(t, jobServerdeployment.Spec.Template.Spec.Containers[0].LivenessProbe)
+	assert.Nil(t, jobServerdeployment.Spec.Template.Spec.Containers[0].StartupProbe)
 
 	mattermost.Spec.PodTemplate.Command = []string{"mattermost", "custom-command"}
 	jobServerdeployment = GenerateJobServerDeploymentV1Beta(mattermost, databaseConfig, fileStoreInfo, mattermost.Name, "", "service-account", "")
@@ -799,7 +800,8 @@ func TestGenerateDeployment_V1Beta(t *testing.T) {
 			},
 			want: &appsv1.Deployment{},
 			requiredEnvVals: map[string]string{
-				"MM_JOBSETTINGS_RUNJOBS": "false",
+				"MM_JOBSETTINGS_RUNJOBS":      "false",
+				"MM_JOBSETTINGS_RUNSCHEDULER": "false",
 			},
 		},
 		{
@@ -1382,4 +1384,60 @@ func TestGenerateALBIngress_V1Beta_SnippetAnnotationsFiltered(t *testing.T) {
 	assert.Equal(t, "500M", ingress.Annotations["nginx.ingress.kubernetes.io/proxy-body-size"])
 	assert.NotContains(t, ingress.Annotations, "nginx.ingress.kubernetes.io/configuration-snippet")
 	assert.NotContains(t, ingress.Annotations, "nginx.ingress.kubernetes.io/server-snippet")
+}
+
+func TestGenerateDeployment_V1Beta_SplitProbesAndGracefulShutdown(t *testing.T) {
+	grace75 := int64(75)
+	db := &ExternalDBConfig{}
+	fs := &OperatorManagedMinioConfig{}
+
+	t.Run("split probes and explicit terminationGracePeriodSeconds", func(t *testing.T) {
+		mm := &mmv1beta.Mattermost{
+			ObjectMeta: metav1.ObjectMeta{Name: "test-mm", Namespace: "default"},
+			Spec: mmv1beta.MattermostSpec{
+				Probes: mmv1beta.Probes{
+					UseSplitProbes: true,
+				},
+				PodTemplate: &mmv1beta.PodTemplate{
+					TerminationGracePeriodSeconds: &grace75,
+				},
+			},
+		}
+
+		dep := GenerateDeploymentV1Beta(mm, db, fs, mm.Name, "mm.example.com", "sa", "mattermost/mattermost-enterprise-edition:11.9.0")
+		require.NotNil(t, dep)
+		require.NotNil(t, dep.Spec.Template.Spec.TerminationGracePeriodSeconds)
+		assert.Equal(t, int64(75), *dep.Spec.Template.Spec.TerminationGracePeriodSeconds)
+
+		c := dep.Spec.Template.Spec.Containers[0]
+		require.NotNil(t, c.LivenessProbe)
+		require.NotNil(t, c.ReadinessProbe)
+		require.NotNil(t, c.StartupProbe)
+		assert.Equal(t, "/livez", c.LivenessProbe.HTTPGet.Path)
+		assert.Equal(t, "/readyz", c.ReadinessProbe.HTTPGet.Path)
+		assert.Equal(t, "/startupz", c.StartupProbe.HTTPGet.Path)
+	})
+
+	t.Run("terminationGracePeriodSeconds derived from drain env vars", func(t *testing.T) {
+		mm := &mmv1beta.Mattermost{
+			ObjectMeta: metav1.ObjectMeta{Name: "test-mm", Namespace: "default"},
+			Spec: mmv1beta.MattermostSpec{
+				MattermostEnv: []corev1.EnvVar{
+					{Name: "MM_SERVICESETTINGS_SHUTDOWNDELAYSECONDS", Value: "5"},
+					{Name: "MM_SERVICESETTINGS_WEBSOCKETDRAINSECONDS", Value: "30"},
+					{Name: "MM_SERVICESETTINGS_SHUTDOWNTIMEOUTSECONDS", Value: "15"},
+				},
+			},
+		}
+
+		dep := GenerateDeploymentV1Beta(mm, db, fs, mm.Name, "mm.example.com", "sa", "mattermost/mattermost-enterprise-edition:11.9.0")
+		require.NotNil(t, dep)
+		require.NotNil(t, dep.Spec.Template.Spec.TerminationGracePeriodSeconds)
+		assert.Equal(t, int64(65), *dep.Spec.Template.Spec.TerminationGracePeriodSeconds)
+
+		c := dep.Spec.Template.Spec.Containers[0]
+		assert.Equal(t, "/api/v4/system/ping", c.LivenessProbe.HTTPGet.Path)
+		assert.Equal(t, "/api/v4/system/ping", c.ReadinessProbe.HTTPGet.Path)
+		assert.Nil(t, c.StartupProbe)
+	})
 }

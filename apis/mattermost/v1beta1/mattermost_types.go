@@ -240,7 +240,7 @@ type Scheduling struct {
 	Tolerations []v1.Toleration `json:"tolerations,omitempty"`
 }
 
-// Probes defines configuration of liveness and readiness probe for Mattermost pods.
+// Probes defines configuration of liveness, readiness, and startup probes for Mattermost pods.
 type Probes struct {
 	// Defines the probe to check if the application is up and running.
 	// +optional
@@ -248,6 +248,15 @@ type Probes struct {
 	// Defines the probe to check if the application is ready to accept traffic.
 	// +optional
 	ReadinessProbe v1.Probe `json:"readinessProbe,omitempty"`
+	// Defines the probe to check if the application has finished starting up.
+	// When unset and useSplitProbes is true, defaults to HTTP GET /startupz on port 8065.
+	// +optional
+	StartupProbe v1.Probe `json:"startupProbe,omitempty"`
+	// UseSplitProbes switches the default probe endpoints from /api/v4/system/ping
+	// to the split Kubernetes probe endpoints (/livez, /readyz, /startupz).
+	// Defaults to false for backwards compatibility with older Mattermost server images.
+	// +optional
+	UseSplitProbes bool `json:"useSplitProbes,omitempty"`
 }
 
 // PodTemplate defines configuration for the template for Mattermost pods.
@@ -270,6 +279,11 @@ type PodTemplate struct {
 	// Overrides what is set in ResourceLabels, does not override default labels (app and cluster labels).
 	// +optional
 	ExtraLabels map[string]string `json:"extraLabels,omitempty"`
+	// Defines the duration in seconds the pod needs to terminate gracefully.
+	// Should be greater than or equal to the sum of server shutdown delay, WebSocket drain,
+	// and HTTP shutdown timeout plus a safety margin.
+	// +optional
+	TerminationGracePeriodSeconds *int64 `json:"terminationGracePeriodSeconds,omitempty"`
 }
 
 // DeploymentTemplate defines configuration for the template for Mattermost deployment.
