@@ -249,16 +249,23 @@ type Probes struct {
 	// +optional
 	ReadinessProbe v1.Probe `json:"readinessProbe,omitempty"`
 	// Defines the probe to check if the application has finished starting up.
-	// When unset and useSplitProbes is true, defaults to HTTP GET /startupz on port 8088.
+	// When unset and useSplitProbes is true, defaults to HTTP GET /startupz on probePort (default 8088).
 	// +optional
 	StartupProbe v1.Probe `json:"startupProbe,omitempty"`
 	// UseSplitProbes switches the default probe endpoints from /api/v4/system/ping on port 8065
 	// to the split Kubernetes probe endpoints (/livez, /readyz, /startupz) on the dedicated probe
-	// port 8088 (configuring MM_SERVICESETTINGS_PROBELISTENADDRESS=:8088 without exposing port 8088
-	// on the Service or Ingress).
+	// port (default 8088, configuring MM_SERVICESETTINGS_PROBELISTENADDRESS without exposing the
+	// probe port on the Service or Ingress).
 	// Defaults to false for backwards compatibility with older Mattermost server images.
 	// +optional
 	UseSplitProbes bool `json:"useSplitProbes,omitempty"`
+	// ProbePort defines the dedicated container port used for split probes (/livez, /readyz, /startupz)
+	// and MM_SERVICESETTINGS_PROBELISTENADDRESS when useSplitProbes is true. Defaults to 8088.
+	// This port is never exposed on the Service or Ingress.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=65535
+	// +optional
+	ProbePort int32 `json:"probePort,omitempty"`
 }
 
 // PodTemplate defines configuration for the template for Mattermost pods.
@@ -283,7 +290,8 @@ type PodTemplate struct {
 	ExtraLabels map[string]string `json:"extraLabels,omitempty"`
 	// Defines the duration in seconds the pod needs to terminate gracefully.
 	// Should be greater than or equal to the sum of server shutdown delay, WebSocket drain,
-	// and HTTP shutdown timeout plus a safety margin.
+	// and HTTP shutdown timeout plus a safety margin (when unset and shutdown env vars are
+	// configured, derived as delay + drain + timeout + 25s buffer, minimum 30s).
 	// +kubebuilder:validation:Minimum=0
 	// +optional
 	TerminationGracePeriodSeconds *int64 `json:"terminationGracePeriodSeconds,omitempty"`

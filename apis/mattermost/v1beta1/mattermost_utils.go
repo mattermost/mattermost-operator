@@ -97,6 +97,9 @@ func validatePodTemplate(podTemplate *PodTemplate) error {
 }
 
 func validateProbes(probes Probes) error {
+	if probes.ProbePort < 0 || probes.ProbePort > 65535 {
+		return errors.New("probes.probePort must be between 1 and 65535")
+	}
 	for _, entry := range []struct {
 		name  string
 		probe corev1.Probe

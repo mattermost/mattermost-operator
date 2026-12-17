@@ -15,10 +15,23 @@ const (
 	readinessProbePath = "/readyz"
 	startupProbePath   = "/startupz"
 
-	defaultAppPort   = 8065
-	defaultProbePort = 8088
+	defaultAppPort   = int32(8065)
+	defaultProbePort = int32(8088)
 
-	defaultShutdownGraceBufferSeconds = int64(15)
+	// splitProbeTimeoutSeconds sets an explicit HTTP timeout for /livez, /readyz, and /startupz
+	// because Kubernetes defaults timeoutSeconds to 1s, which is too tight under load.
+	splitProbeTimeoutSeconds = int32(3)
+
+	// splitReadinessFailureThreshold avoids double hysteresis with the server's background DB
+	// readiness checker (which already requires 3 consecutive failed DB pings before /readyz returns 503)
+	// while still tolerating a single transient probe error and removing draining pods promptly.
+	splitReadinessFailureThreshold = int32(2)
+
+	// defaultShutdownGraceBufferSeconds is added on top of (shutdown delay + WebSocket drain +
+	// HTTP shutdown timeout) when deriving terminationGracePeriodSeconds, giving post-HTTP cleanup
+	// (cluster stop, plugin deactivation, DB close) room to finish before SIGKILL.
+	// With 5s delay + 30s drain + 15s timeout, this yields 75s.
+	defaultShutdownGraceBufferSeconds = int64(25)
 	minShutdownGracePeriodSeconds     = int64(30)
 )
 
@@ -186,25 +199,37 @@ func isProbeConfigured(p corev1.Probe) bool {
 		p.SuccessThreshold != 0
 }
 
+func resolveProbePort(probes mmv1beta.Probes) int32 {
+	if probes.ProbePort > 0 {
+		return probes.ProbePort
+	}
+	return defaultProbePort
+}
+
 func setProbesV1Beta(probes mmv1beta.Probes) (*corev1.Probe, *corev1.Probe, *corev1.Probe) {
 	livenessPath := legacyProbePath
 	readinessPath := legacyProbePath
 	probePort := defaultAppPort
+	timeoutSeconds := int32(0)
+	readinessFailureThreshold := int32(6)
 	if probes.UseSplitProbes {
 		livenessPath = livenessProbePath
 		readinessPath = readinessProbePath
-		probePort = defaultProbePort
+		probePort = resolveProbePort(probes)
+		timeoutSeconds = splitProbeTimeoutSeconds
+		readinessFailureThreshold = splitReadinessFailureThreshold
 	}
 
 	liveness := &corev1.Probe{
 		ProbeHandler: corev1.ProbeHandler{
 			HTTPGet: &corev1.HTTPGetAction{
 				Path: livenessPath,
-				Port: intstr.FromInt(probePort),
+				Port: intstr.FromInt32(probePort),
 			},
 		},
 		InitialDelaySeconds: 10,
 		PeriodSeconds:       10,
+		TimeoutSeconds:      timeoutSeconds,
 		FailureThreshold:    3,
 	}
 	applyProbeOverrides(liveness, probes.LivenessProbe)
@@ -213,12 +238,13 @@ func setProbesV1Beta(probes mmv1beta.Probes) (*corev1.Probe, *corev1.Probe, *cor
 		ProbeHandler: corev1.ProbeHandler{
 			HTTPGet: &corev1.HTTPGetAction{
 				Path: readinessPath,
-				Port: intstr.FromInt(probePort),
+				Port: intstr.FromInt32(probePort),
 			},
 		},
 		InitialDelaySeconds: 10,
 		PeriodSeconds:       5,
-		FailureThreshold:    6,
+		TimeoutSeconds:      timeoutSeconds,
+		FailureThreshold:    readinessFailureThreshold,
 	}
 	applyProbeOverrides(readiness, probes.ReadinessProbe)
 
@@ -232,11 +258,12 @@ func setProbesV1Beta(probes mmv1beta.Probes) (*corev1.Probe, *corev1.Probe, *cor
 			ProbeHandler: corev1.ProbeHandler{
 				HTTPGet: &corev1.HTTPGetAction{
 					Path: startupPath,
-					Port: intstr.FromInt(probePort),
+					Port: intstr.FromInt32(probePort),
 				},
 			},
 			InitialDelaySeconds: 10,
 			PeriodSeconds:       10,
+			TimeoutSeconds:      timeoutSeconds,
 			FailureThreshold:    30,
 		}
 		applyProbeOverrides(startup, probes.StartupProbe)

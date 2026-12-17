@@ -314,7 +314,7 @@ func GenerateDeploymentV1Beta(mattermost *mmv1beta.Mattermost, db DatabaseConfig
 	}
 	if mattermost.Spec.Probes.UseSplitProbes {
 		containerPorts = append(containerPorts, corev1.ContainerPort{
-			ContainerPort: defaultProbePort,
+			ContainerPort: resolveProbePort(mattermost.Spec.Probes),
 			Name:          "probe",
 		})
 	}
@@ -373,7 +373,7 @@ func GenerateDeploymentV1Beta(mattermost *mmv1beta.Mattermost, db DatabaseConfig
 	if mattermost.Spec.Probes.UseSplitProbes {
 		envVarGeneral = append(envVarGeneral, corev1.EnvVar{
 			Name:  "MM_SERVICESETTINGS_PROBELISTENADDRESS",
-			Value: fmt.Sprintf(":%d", defaultProbePort),
+			Value: fmt.Sprintf(":%d", resolveProbePort(mattermost.Spec.Probes)),
 		})
 	}
 
@@ -632,7 +632,7 @@ func newServiceV1Beta(mattermost *mmv1beta.Mattermost, annotations map[string]st
 		},
 		Spec: corev1.ServiceSpec{
 			Selector:                 mmv1beta.MattermostSelectorLabels(mattermost.Name),
-			PublishNotReadyAddresses: true,
+			PublishNotReadyAddresses: false,
 		},
 	}
 }

@@ -154,7 +154,7 @@ func TestGenerateService_V1Beta(t *testing.T) {
 			expectLabels(t, service, mattermost.Spec)
 			expectAnnotations(t, service, mattermost.Spec)
 
-			assert.True(t, service.Spec.PublishNotReadyAddresses)
+			assert.False(t, service.Spec.PublishNotReadyAddresses)
 		})
 	}
 }
@@ -1446,7 +1446,7 @@ func TestGenerateDeployment_V1Beta_SplitProbesAndGracefulShutdown(t *testing.T) 
 		dep := GenerateDeploymentV1Beta(mm, db, fs, mm.Name, "mm.example.com", "sa", "mattermost/mattermost-enterprise-edition:11.9.0")
 		require.NotNil(t, dep)
 		require.NotNil(t, dep.Spec.Template.Spec.TerminationGracePeriodSeconds)
-		assert.Equal(t, int64(65), *dep.Spec.Template.Spec.TerminationGracePeriodSeconds)
+		assert.Equal(t, int64(75), *dep.Spec.Template.Spec.TerminationGracePeriodSeconds)
 
 		c := dep.Spec.Template.Spec.Containers[0]
 		assert.Equal(t, "/api/v4/system/ping", c.LivenessProbe.HTTPGet.Path)

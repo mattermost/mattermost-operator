@@ -3879,7 +3879,8 @@ spec:
                     description: |-
                       Defines the duration in seconds the pod needs to terminate gracefully.
                       Should be greater than or equal to the sum of server shutdown delay, WebSocket drain,
-                      and HTTP shutdown timeout plus a safety margin.
+                      and HTTP shutdown timeout plus a safety margin (when unset and shutdown env vars are
+                      configured, derived as delay + drain + timeout + 25s buffer, minimum 30s).
                     format: int64
                     minimum: 0
                     type: integer
@@ -4038,6 +4039,15 @@ spec:
                         format: int32
                         type: integer
                     type: object
+                  probePort:
+                    description: |-
+                      ProbePort defines the dedicated container port used for split probes (/livez, /readyz, /startupz)
+                      and MM_SERVICESETTINGS_PROBELISTENADDRESS when useSplitProbes is true. Defaults to 8088.
+                      This port is never exposed on the Service or Ingress.
+                    format: int32
+                    maximum: 65535
+                    minimum: 1
+                    type: integer
                   readinessProbe:
                     description: Defines the probe to check if the application is
                       ready to accept traffic.
@@ -4190,7 +4200,7 @@ spec:
                   startupProbe:
                     description: |-
                       Defines the probe to check if the application has finished starting up.
-                      When unset and useSplitProbes is true, defaults to HTTP GET /startupz on port 8088.
+                      When unset and useSplitProbes is true, defaults to HTTP GET /startupz on probePort (default 8088).
                     properties:
                       exec:
                         description: Exec specifies a command to execute in the container.
@@ -4341,8 +4351,8 @@ spec:
                     description: |-
                       UseSplitProbes switches the default probe endpoints from /api/v4/system/ping on port 8065
                       to the split Kubernetes probe endpoints (/livez, /readyz, /startupz) on the dedicated probe
-                      port 8088 (configuring MM_SERVICESETTINGS_PROBELISTENADDRESS=:8088 without exposing port 8088
-                      on the Service or Ingress).
+                      port (default 8088, configuring MM_SERVICESETTINGS_PROBELISTENADDRESS without exposing the
+                      probe port on the Service or Ingress).
                       Defaults to false for backwards compatibility with older Mattermost server images.
                     type: boolean
                 type: object

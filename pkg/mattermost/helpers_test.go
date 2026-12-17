@@ -372,6 +372,7 @@ func TestSetProbesV1Beta(t *testing.T) {
 				},
 				InitialDelaySeconds: 10,
 				PeriodSeconds:       10,
+				TimeoutSeconds:      3,
 				FailureThreshold:    3,
 			},
 			wantReadiness: &corev1.Probe{
@@ -383,7 +384,8 @@ func TestSetProbesV1Beta(t *testing.T) {
 				},
 				InitialDelaySeconds: 10,
 				PeriodSeconds:       5,
-				FailureThreshold:    6,
+				TimeoutSeconds:      3,
+				FailureThreshold:    2,
 			},
 			wantStartup: &corev1.Probe{
 				ProbeHandler: corev1.ProbeHandler{
@@ -394,13 +396,15 @@ func TestSetProbesV1Beta(t *testing.T) {
 				},
 				InitialDelaySeconds: 10,
 				PeriodSeconds:       10,
+				TimeoutSeconds:      3,
 				FailureThreshold:    30,
 			},
 		},
 		{
-			name: "split probes respect custom overrides",
+			name: "split probes respect custom probePort and overrides",
 			probes: mmv1beta.Probes{
 				UseSplitProbes: true,
+				ProbePort:      9090,
 				StartupProbe: corev1.Probe{
 					FailureThreshold: 60,
 					PeriodSeconds:    5,
@@ -410,33 +414,36 @@ func TestSetProbesV1Beta(t *testing.T) {
 				ProbeHandler: corev1.ProbeHandler{
 					HTTPGet: &corev1.HTTPGetAction{
 						Path: "/livez",
-						Port: intstr.FromInt(8088),
+						Port: intstr.FromInt(9090),
 					},
 				},
 				InitialDelaySeconds: 10,
 				PeriodSeconds:       10,
+				TimeoutSeconds:      3,
 				FailureThreshold:    3,
 			},
 			wantReadiness: &corev1.Probe{
 				ProbeHandler: corev1.ProbeHandler{
 					HTTPGet: &corev1.HTTPGetAction{
 						Path: "/readyz",
-						Port: intstr.FromInt(8088),
+						Port: intstr.FromInt(9090),
 					},
 				},
 				InitialDelaySeconds: 10,
 				PeriodSeconds:       5,
-				FailureThreshold:    6,
+				TimeoutSeconds:      3,
+				FailureThreshold:    2,
 			},
 			wantStartup: &corev1.Probe{
 				ProbeHandler: corev1.ProbeHandler{
 					HTTPGet: &corev1.HTTPGetAction{
 						Path: "/startupz",
-						Port: intstr.FromInt(8088),
+						Port: intstr.FromInt(9090),
 					},
 				},
 				InitialDelaySeconds: 10,
 				PeriodSeconds:       5,
+				TimeoutSeconds:      3,
 				FailureThreshold:    60,
 			},
 		},
@@ -519,20 +526,20 @@ func TestDetermineTerminationGracePeriodSeconds(t *testing.T) {
 			want: int64Ptr(90),
 		},
 		{
-			name: "computed from shutdown drain env vars with safety buffer",
+			name: "computed from shutdown drain env vars with 25s safety buffer",
 			envVars: []corev1.EnvVar{
 				{Name: "MM_SERVICESETTINGS_SHUTDOWNDELAYSECONDS", Value: "5"},
 				{Name: "MM_SERVICESETTINGS_WEBSOCKETDRAINSECONDS", Value: "30"},
 				{Name: "MM_SERVICESETTINGS_SHUTDOWNTIMEOUTSECONDS", Value: "15"},
 			},
-			want: int64Ptr(65),
+			want: int64Ptr(75),
 		},
 		{
 			name: "small shutdown drain env vars enforce minimum 30s grace period",
 			envVars: []corev1.EnvVar{
-				{Name: "MM_SERVICESETTINGS_SHUTDOWNDELAYSECONDS", Value: "2"},
-				{Name: "MM_SERVICESETTINGS_WEBSOCKETDRAINSECONDS", Value: "5"},
-				{Name: "MM_SERVICESETTINGS_SHUTDOWNTIMEOUTSECONDS", Value: "5"},
+				{Name: "MM_SERVICESETTINGS_SHUTDOWNDELAYSECONDS", Value: "1"},
+				{Name: "MM_SERVICESETTINGS_WEBSOCKETDRAINSECONDS", Value: "1"},
+				{Name: "MM_SERVICESETTINGS_SHUTDOWNTIMEOUTSECONDS", Value: "1"},
 			},
 			want: int64Ptr(30),
 		},

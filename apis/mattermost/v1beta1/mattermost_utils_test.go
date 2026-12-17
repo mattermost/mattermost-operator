@@ -402,6 +402,16 @@ func TestMattermost_SetDefaults_Validation(t *testing.T) {
 			wantErr: "probes.livenessProbe.periodSeconds must be greater than or equal to 0",
 		},
 		{
+			name: "out-of-range probePort rejected",
+			spec: MattermostSpec{
+				Ingress: &Ingress{Enabled: false},
+				Probes: Probes{
+					ProbePort: 70000,
+				},
+			},
+			wantErr: "probes.probePort must be between 1 and 65535",
+		},
+		{
 			name: "negative readinessProbe timeoutSeconds rejected",
 			spec: MattermostSpec{
 				Ingress: &Ingress{Enabled: false},
