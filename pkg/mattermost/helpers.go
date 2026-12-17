@@ -28,14 +28,14 @@ const (
 	splitReadinessFailureThreshold = int32(2)
 
 	// Server graceful shutdown defaults (aligned with mattermost/mattermost#41143).
-	defaultShutdownDelaySeconds   = int64(5)
+	defaultShutdownDelaySeconds   = int64(10)
 	defaultWebSocketDrainSeconds  = int64(10)
 	defaultShutdownTimeoutSeconds = int64(15)
 
 	// defaultShutdownGraceBufferSeconds is added on top of (shutdown delay + WebSocket drain +
 	// HTTP shutdown timeout) when deriving terminationGracePeriodSeconds, giving post-HTTP cleanup
 	// (cluster stop, plugin deactivation, DB close) room to finish before SIGKILL.
-	// With server defaults (5s delay + 10s drain + 15s timeout), this yields 60s.
+	// With server defaults (10s delay + 10s drain + 15s timeout), this yields 65s.
 	defaultShutdownGraceBufferSeconds = int64(30)
 	minShutdownGracePeriodSeconds     = int64(60)
 )
@@ -297,7 +297,7 @@ func determineTerminationGracePeriodSeconds(podTemplate *mmv1beta.PodTemplate, e
 				drain = v
 			}
 		case "MM_SERVICESETTINGS_SHUTDOWNTIMEOUTSECONDS":
-			if v, err := strconv.ParseInt(env.Value, 10, 64); err == nil && v >= 0 {
+			if v, err := strconv.ParseInt(env.Value, 10, 64); err == nil && v > 0 {
 				timeout = v
 			}
 		}
