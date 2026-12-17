@@ -28,9 +28,11 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	v1beta1 "k8s.io/api/networking/v1"
+	policyv1 "k8s.io/api/policy/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
@@ -1699,5 +1701,95 @@ func TestResourcePatchCannotTargetForeignObjects(t *testing.T) {
 		require.NoError(t, reconciler.checkMattermostIngressClass(newMM("nginx"), logger))
 
 		require.NoError(t, c.Get(context.TODO(), types.NamespacedName{Name: "nginx"}, &v1beta1.IngressClass{}))
+	})
+}
+
+func TestCheckMattermostPodDisruptionBudgetOwnership(t *testing.T) {
+	newMM := func(replicas int32) *mmv1beta.Mattermost {
+		return &mmv1beta.Mattermost{
+			ObjectMeta: metav1.ObjectMeta{Name: "mattermost", Namespace: "tenant", UID: types.UID("uid-mm")},
+			Spec: mmv1beta.MattermostSpec{
+				Replicas: &replicas,
+				Image:    "mattermost/mattermost-enterprise-edition",
+				Version:  operatortest.LatestStableMattermostVersion,
+			},
+		}
+	}
+	foreignPDB := func() *policyv1.PodDisruptionBudget {
+		maxUnavailable := intstr.FromInt32(1)
+		return &policyv1.PodDisruptionBudget{
+			ObjectMeta: metav1.ObjectMeta{Name: "mattermost", Namespace: "tenant"},
+			Spec: policyv1.PodDisruptionBudgetSpec{
+				MaxUnavailable: &maxUnavailable,
+				Selector:       &metav1.LabelSelector{MatchLabels: map[string]string{"app": "flux"}},
+			},
+		}
+	}
+	getPDB := func(t *testing.T, c client.Client) (*policyv1.PodDisruptionBudget, error) {
+		pdb := &policyv1.PodDisruptionBudget{}
+		err := c.Get(context.TODO(), types.NamespacedName{Name: "mattermost", Namespace: "tenant"}, pdb)
+		return pdb, err
+	}
+
+	t.Run("creates PodDisruptionBudget when replicas > 1", func(t *testing.T) {
+		logger, c, reconciler := setupTestDeps(t)
+		mm := newMM(3)
+
+		require.NoError(t, reconciler.checkMattermostPodDisruptionBudget(mm, logger))
+
+		pdb, err := getPDB(t, c)
+		require.NoError(t, err)
+		assert.True(t, metav1.IsControlledBy(pdb, mm))
+	})
+
+	t.Run("updates owned PodDisruptionBudget", func(t *testing.T) {
+		logger, c, reconciler := setupTestDeps(t)
+		mm := newMM(3)
+		require.NoError(t, c.Create(context.TODO(), mattermostApp.GeneratePodDisruptionBudgetV1Beta(mm)))
+
+		maxUnavailable := intstr.FromInt32(2)
+		mm.Spec.PodDisruptionBudget = &mmv1beta.PodDisruptionBudget{MaxUnavailable: &maxUnavailable}
+		require.NoError(t, reconciler.checkMattermostPodDisruptionBudget(mm, logger))
+
+		pdb, err := getPDB(t, c)
+		require.NoError(t, err)
+		assert.Equal(t, int32(2), pdb.Spec.MaxUnavailable.IntVal)
+		assert.Nil(t, pdb.Spec.MinAvailable)
+	})
+
+	t.Run("deletes owned PodDisruptionBudget when replicas drop to 1", func(t *testing.T) {
+		logger, c, reconciler := setupTestDeps(t)
+		mm := newMM(3)
+		require.NoError(t, c.Create(context.TODO(), mattermostApp.GeneratePodDisruptionBudgetV1Beta(mm)))
+
+		singleReplica := int32(1)
+		mm.Spec.Replicas = &singleReplica
+		require.NoError(t, reconciler.checkMattermostPodDisruptionBudget(mm, logger))
+
+		_, err := getPDB(t, c)
+		assert.True(t, k8sErrors.IsNotFound(err))
+	})
+
+	t.Run("does not update a PodDisruptionBudget it does not control", func(t *testing.T) {
+		logger, c, reconciler := setupTestDeps(t)
+		require.NoError(t, c.Create(context.TODO(), foreignPDB()))
+
+		require.NoError(t, reconciler.checkMattermostPodDisruptionBudget(newMM(3), logger))
+
+		pdb, err := getPDB(t, c)
+		require.NoError(t, err)
+		assert.Equal(t, int32(1), pdb.Spec.MaxUnavailable.IntVal)
+		assert.Equal(t, map[string]string{"app": "flux"}, pdb.Spec.Selector.MatchLabels)
+		assert.Empty(t, pdb.OwnerReferences)
+	})
+
+	t.Run("does not delete a PodDisruptionBudget it does not control when replicas is 1", func(t *testing.T) {
+		logger, c, reconciler := setupTestDeps(t)
+		require.NoError(t, c.Create(context.TODO(), foreignPDB()))
+
+		require.NoError(t, reconciler.checkMattermostPodDisruptionBudget(newMM(1), logger))
+
+		_, err := getPDB(t, c)
+		require.NoError(t, err)
 	})
 }

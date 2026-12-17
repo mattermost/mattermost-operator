@@ -77,26 +77,26 @@ func (r *MattermostReconciler) checkMattermostPodDisruptionBudget(
 	desired := mattermostApp.GeneratePodDisruptionBudgetV1Beta(mattermost)
 	key := types.NamespacedName{Name: mattermost.Name, Namespace: mattermost.Namespace}
 
-	if desired == nil {
-		found := &policyv1.PodDisruptionBudget{}
-		err := r.Client.Get(context.TODO(), key, found)
-		if err != nil {
-			if k8sErrors.IsNotFound(err) {
-				return nil
-			}
-			return errors.Wrap(err, "failed to check existing PodDisruptionBudget")
-		}
-		reqLogger.Info("Deleting PodDisruptionBudget")
-		return r.Client.Delete(context.TODO(), found)
-	}
-
 	current := &policyv1.PodDisruptionBudget{}
 	err := r.Client.Get(context.TODO(), key, current)
 	if err != nil {
-		if k8sErrors.IsNotFound(err) {
-			return r.Resources.Create(mattermost, desired, reqLogger)
+		if !k8sErrors.IsNotFound(err) {
+			return errors.Wrap(err, "failed to check existing PodDisruptionBudget")
 		}
-		return err
+		if desired == nil {
+			return nil
+		}
+		return r.Resources.Create(mattermost, desired, reqLogger)
+	}
+
+	if !metav1.IsControlledBy(current, mattermost) {
+		reqLogger.Error(nil, "Skipping PodDisruptionBudget not controlled by this Mattermost", "name", key.Name)
+		return nil
+	}
+
+	if desired == nil {
+		reqLogger.Info("Deleting PodDisruptionBudget")
+		return r.Client.Delete(context.TODO(), current)
 	}
 
 	return r.Resources.Update(mattermost, current, desired, reqLogger)
