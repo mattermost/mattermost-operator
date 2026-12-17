@@ -15,6 +15,7 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	policyv1 "k8s.io/api/policy/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	k8sErrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -61,7 +62,44 @@ func (r *MattermostReconciler) checkMattermost(
 		}
 	}
 
+	err = r.checkMattermostPodDisruptionBudget(mattermost, reqLogger)
+	if err != nil {
+		return reconcileStatus{}, err
+	}
+
 	return r.checkMattermostDeployment(mattermost, dbInfo, fsConfig, status, reqLogger)
+}
+
+func (r *MattermostReconciler) checkMattermostPodDisruptionBudget(
+	mattermost *mmv1beta.Mattermost,
+	reqLogger logr.Logger,
+) error {
+	desired := mattermostApp.GeneratePodDisruptionBudgetV1Beta(mattermost)
+	key := types.NamespacedName{Name: mattermost.Name, Namespace: mattermost.Namespace}
+
+	if desired == nil {
+		found := &policyv1.PodDisruptionBudget{}
+		err := r.Client.Get(context.TODO(), key, found)
+		if err != nil {
+			if k8sErrors.IsNotFound(err) {
+				return nil
+			}
+			return errors.Wrap(err, "failed to check existing PodDisruptionBudget")
+		}
+		reqLogger.Info("Deleting PodDisruptionBudget")
+		return r.Client.Delete(context.TODO(), found)
+	}
+
+	current := &policyv1.PodDisruptionBudget{}
+	err := r.Client.Get(context.TODO(), key, current)
+	if err != nil {
+		if k8sErrors.IsNotFound(err) {
+			return r.Resources.Create(mattermost, desired, reqLogger)
+		}
+		return err
+	}
+
+	return r.Resources.Update(mattermost, current, desired, reqLogger)
 }
 
 func (r *MattermostReconciler) checkLicence(mattermost *mmv1beta.Mattermost) error {

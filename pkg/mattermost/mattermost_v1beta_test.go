@@ -1315,11 +1315,11 @@ func TestSanitizeIngressAnnotations(t *testing.T) {
 		{
 			name: "mixed safe and dangerous annotations",
 			input: map[string]string{
-				"nginx.ingress.kubernetes.io/proxy-body-size":         "1000M",
-				"nginx.ingress.kubernetes.io/configuration-snippet":   "dangerous",
-				"nginx.ingress.kubernetes.io/ssl-redirect":            "true",
-				"nginx.ingress.kubernetes.io/server-snippet":          "also-dangerous",
-				"safe-key-with-newline":                               "value\ninjected",
+				"nginx.ingress.kubernetes.io/proxy-body-size":       "1000M",
+				"nginx.ingress.kubernetes.io/configuration-snippet": "dangerous",
+				"nginx.ingress.kubernetes.io/ssl-redirect":          "true",
+				"nginx.ingress.kubernetes.io/server-snippet":        "also-dangerous",
+				"safe-key-with-newline":                             "value\ninjected",
 			},
 			expected: map[string]string{
 				"nginx.ingress.kubernetes.io/proxy-body-size": "1000M",
@@ -1382,4 +1382,67 @@ func TestGenerateALBIngress_V1Beta_SnippetAnnotationsFiltered(t *testing.T) {
 	assert.Equal(t, "500M", ingress.Annotations["nginx.ingress.kubernetes.io/proxy-body-size"])
 	assert.NotContains(t, ingress.Annotations, "nginx.ingress.kubernetes.io/configuration-snippet")
 	assert.NotContains(t, ingress.Annotations, "nginx.ingress.kubernetes.io/server-snippet")
+}
+
+func TestGeneratePodDisruptionBudget_V1Beta(t *testing.T) {
+	one := int32(1)
+	two := int32(2)
+	disabled := false
+
+	t.Run("nil when replicas <= 1", func(t *testing.T) {
+		mm := &mmv1beta.Mattermost{
+			ObjectMeta: metav1.ObjectMeta{Name: "test-mm", Namespace: "default"},
+			Spec:       mmv1beta.MattermostSpec{Replicas: &one},
+		}
+		assert.Nil(t, GeneratePodDisruptionBudgetV1Beta(mm))
+	})
+
+	t.Run("created with minAvailable 1 when replicas > 1", func(t *testing.T) {
+		mm := &mmv1beta.Mattermost{
+			ObjectMeta: metav1.ObjectMeta{Name: "test-mm", Namespace: "default"},
+			Spec:       mmv1beta.MattermostSpec{Replicas: &two},
+		}
+		pdb := GeneratePodDisruptionBudgetV1Beta(mm)
+		require.NotNil(t, pdb)
+		require.NotNil(t, pdb.Spec.MinAvailable)
+		assert.Equal(t, int32(1), pdb.Spec.MinAvailable.IntVal)
+		assert.Nil(t, pdb.Spec.MaxUnavailable)
+		assert.Equal(t, mmv1beta.MattermostSelectorLabels("test-mm"), pdb.Spec.Selector.MatchLabels)
+	})
+
+	t.Run("nil when explicitly disabled", func(t *testing.T) {
+		mm := &mmv1beta.Mattermost{
+			ObjectMeta: metav1.ObjectMeta{Name: "test-mm", Namespace: "default"},
+			Spec: mmv1beta.MattermostSpec{
+				Replicas:            &two,
+				PodDisruptionBudget: &mmv1beta.PodDisruptionBudget{Enabled: &disabled},
+			},
+		}
+		assert.Nil(t, GeneratePodDisruptionBudgetV1Beta(mm))
+	})
+}
+
+func TestTopologySpreadConstraints_V1Beta(t *testing.T) {
+	one := int32(1)
+	two := int32(2)
+
+	t.Run("nil for single replica", func(t *testing.T) {
+		mm := &mmv1beta.Mattermost{
+			ObjectMeta: metav1.ObjectMeta{Name: "test-mm", Namespace: "default"},
+			Spec:       mmv1beta.MattermostSpec{Replicas: &one},
+		}
+		assert.Nil(t, topologySpreadConstraintsV1Beta(mm, mm.Name))
+	})
+
+	t.Run("soft node spread when replicas > 1", func(t *testing.T) {
+		mm := &mmv1beta.Mattermost{
+			ObjectMeta: metav1.ObjectMeta{Name: "test-mm", Namespace: "default"},
+			Spec:       mmv1beta.MattermostSpec{Replicas: &two},
+		}
+		constraints := topologySpreadConstraintsV1Beta(mm, mm.Name)
+		require.Len(t, constraints, 1)
+		assert.Equal(t, int32(1), constraints[0].MaxSkew)
+		assert.Equal(t, corev1.LabelHostname, constraints[0].TopologyKey)
+		assert.Equal(t, corev1.ScheduleAnyway, constraints[0].WhenUnsatisfiable)
+	})
 }
