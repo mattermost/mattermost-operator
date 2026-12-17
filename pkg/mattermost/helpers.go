@@ -28,14 +28,14 @@ const (
 	splitReadinessFailureThreshold = int32(2)
 
 	// Server graceful shutdown defaults (aligned with mattermost/mattermost#41143).
-	defaultShutdownDelaySeconds   = int64(10)
+	defaultShutdownDelaySeconds   = int64(5)
 	defaultWebSocketDrainSeconds  = int64(10)
-	defaultShutdownTimeoutSeconds = int64(15)
+	defaultShutdownTimeoutSeconds = int64(10)
 
 	// defaultShutdownGraceBufferSeconds is added on top of (shutdown delay + WebSocket drain +
 	// HTTP shutdown timeout) when deriving terminationGracePeriodSeconds, giving post-HTTP cleanup
 	// (cluster stop, plugin deactivation, DB close) room to finish before SIGKILL.
-	// With server defaults (10s delay + 10s drain + 15s timeout), this yields 65s.
+	// With server defaults (5s delay + 10s drain + 10s timeout), the sum is 55s, floored to 60s.
 	defaultShutdownGraceBufferSeconds = int64(30)
 	minShutdownGracePeriodSeconds     = int64(60)
 )

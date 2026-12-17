@@ -510,8 +510,8 @@ func TestDetermineTerminationGracePeriodSeconds(t *testing.T) {
 		want        *int64
 	}{
 		{
-			name: "unset uses server defaults (10s delay + 10s drain + 15s timeout + 30s buffer = 65s)",
-			want: int64Ptr(65),
+			name: "unset uses server defaults (5s delay + 10s drain + 10s timeout + 30s buffer = 55s, floored to 60s)",
+			want: int64Ptr(60),
 		},
 		{
 			name: "explicit podTemplate value wins over env vars",
@@ -537,7 +537,7 @@ func TestDetermineTerminationGracePeriodSeconds(t *testing.T) {
 			envVars: []corev1.EnvVar{
 				{Name: "MM_SERVICESETTINGS_WEBSOCKETDRAINSECONDS", Value: "30"},
 			},
-			want: int64Ptr(85),
+			want: int64Ptr(75),
 		},
 		{
 			name: "computed from shutdown drain env vars with 30s safety buffer",
@@ -558,13 +558,13 @@ func TestDetermineTerminationGracePeriodSeconds(t *testing.T) {
 			want: int64Ptr(60),
 		},
 		{
-			name: "zero shutdown timeout falls back to 15s server default",
+			name: "zero shutdown timeout falls back to 10s server default",
 			envVars: []corev1.EnvVar{
 				{Name: "MM_SERVICESETTINGS_SHUTDOWNDELAYSECONDS", Value: "5"},
 				{Name: "MM_SERVICESETTINGS_WEBSOCKETDRAINSECONDS", Value: "30"},
 				{Name: "MM_SERVICESETTINGS_SHUTDOWNTIMEOUTSECONDS", Value: "0"},
 			},
-			want: int64Ptr(80),
+			want: int64Ptr(75),
 		},
 		{
 			name: "invalid and negative env values are ignored in favor of server defaults",
@@ -573,10 +573,10 @@ func TestDetermineTerminationGracePeriodSeconds(t *testing.T) {
 				{Name: "MM_SERVICESETTINGS_WEBSOCKETDRAINSECONDS", Value: "-10"},
 				{Name: "MM_SERVICESETTINGS_SHUTDOWNTIMEOUTSECONDS", Value: ""},
 			},
-			want: int64Ptr(65),
+			want: int64Ptr(60),
 		},
 		{
-			name: "valueFrom env vars have empty Value and fall back to 65s default",
+			name: "valueFrom env vars have empty Value and fall back to 60s default",
 			envVars: []corev1.EnvVar{
 				{
 					Name: "MM_SERVICESETTINGS_WEBSOCKETDRAINSECONDS",
@@ -588,7 +588,7 @@ func TestDetermineTerminationGracePeriodSeconds(t *testing.T) {
 					},
 				},
 			},
-			want: int64Ptr(65),
+			want: int64Ptr(60),
 		},
 	}
 

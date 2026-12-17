@@ -385,7 +385,7 @@ func TestGenerateJobServerDeployment_V1Beta(t *testing.T) {
 	assert.Nil(t, jobServerdeployment.Spec.Template.Spec.Containers[0].LivenessProbe)
 	assert.Nil(t, jobServerdeployment.Spec.Template.Spec.Containers[0].StartupProbe)
 	require.NotNil(t, jobServerdeployment.Spec.Template.Spec.TerminationGracePeriodSeconds)
-	assert.Equal(t, int64(65), *jobServerdeployment.Spec.Template.Spec.TerminationGracePeriodSeconds)
+	assert.Equal(t, int64(60), *jobServerdeployment.Spec.Template.Spec.TerminationGracePeriodSeconds)
 
 	mattermost.Spec.PodTemplate.Command = []string{"mattermost", "custom-command"}
 	jobServerdeployment = GenerateJobServerDeploymentV1Beta(mattermost, databaseConfig, fileStoreInfo, mattermost.Name, "", "service-account", "")
@@ -1456,7 +1456,7 @@ func TestGenerateDeployment_V1Beta_SplitProbesAndGracefulShutdown(t *testing.T) 
 		assert.Nil(t, c.StartupProbe)
 	})
 
-	t.Run("terminationGracePeriodSeconds defaults to 65s when shutdown env vars are unset", func(t *testing.T) {
+	t.Run("terminationGracePeriodSeconds defaults to 60s when shutdown env vars are unset", func(t *testing.T) {
 		mm := &mmv1beta.Mattermost{
 			ObjectMeta: metav1.ObjectMeta{Name: "test-mm", Namespace: "default"},
 			Spec:       mmv1beta.MattermostSpec{},
@@ -1465,6 +1465,6 @@ func TestGenerateDeployment_V1Beta_SplitProbesAndGracefulShutdown(t *testing.T) 
 		dep := GenerateDeploymentV1Beta(mm, db, fs, mm.Name, "mm.example.com", "sa", "mattermost/mattermost-enterprise-edition:11.9.0")
 		require.NotNil(t, dep)
 		require.NotNil(t, dep.Spec.Template.Spec.TerminationGracePeriodSeconds)
-		assert.Equal(t, int64(65), *dep.Spec.Template.Spec.TerminationGracePeriodSeconds)
+		assert.Equal(t, int64(60), *dep.Spec.Template.Spec.TerminationGracePeriodSeconds)
 	})
 }

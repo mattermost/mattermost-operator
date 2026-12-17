@@ -291,10 +291,10 @@ type PodTemplate struct {
 	// Defines the duration in seconds the pod needs to terminate gracefully.
 	// Should be greater than or equal to the sum of server shutdown delay, WebSocket drain,
 	// and HTTP shutdown timeout plus a safety margin. When unset, derived from the effective
-	// shutdown settings (defaulting to 10s delay + 10s drain + 15s timeout) plus a 30s buffer
-	// (65s by default), with a minimum of 60s. Note: if MM_SERVICESETTINGS_SHUTDOWN* or
+	// shutdown settings (defaulting to 5s delay + 10s drain + 10s timeout) plus a 30s buffer,
+	// with a minimum of 60s (60s by default). Note: if MM_SERVICESETTINGS_SHUTDOWN* or
 	// MM_SERVICESETTINGS_WEBSOCKETDRAINSECONDS are supplied via valueFrom (e.g. a Secret or
-	// ConfigMap), the operator cannot inspect their values and falls back to the 65s default;
+	// ConfigMap), the operator cannot inspect their values and falls back to the 60s default;
 	// set podTemplate.terminationGracePeriodSeconds explicitly in that case.
 	// +kubebuilder:validation:Minimum=0
 	// +optional
