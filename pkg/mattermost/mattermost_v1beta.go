@@ -312,6 +312,12 @@ func GenerateDeploymentV1Beta(mattermost *mmv1beta.Mattermost, db DatabaseConfig
 			Name:          "metrics",
 		},
 	}
+	if mattermost.Spec.Probes.UseSplitProbes {
+		containerPorts = append(containerPorts, corev1.ContainerPort{
+			ContainerPort: defaultProbePort,
+			Name:          "probe",
+		})
+	}
 
 	// Extensions
 	if mattermost.Spec.PodExtensions.InitContainers != nil {
@@ -361,6 +367,14 @@ func GenerateDeploymentV1Beta(mattermost *mmv1beta.Mattermost, db DatabaseConfig
 				Value: "false",
 			},
 		)
+	}
+
+	// Enable dedicated probe listener when split probes are enabled
+	if mattermost.Spec.Probes.UseSplitProbes {
+		envVarGeneral = append(envVarGeneral, corev1.EnvVar{
+			Name:  "MM_SERVICESETTINGS_PROBELISTENADDRESS",
+			Value: fmt.Sprintf(":%d", defaultProbePort),
+		})
 	}
 
 	// Prepare annotations

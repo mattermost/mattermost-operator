@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/util/intstr"
 )
 
 // Going forward, when new logic is added for constructing a kubernetes resource
@@ -1317,11 +1318,11 @@ func TestSanitizeIngressAnnotations(t *testing.T) {
 		{
 			name: "mixed safe and dangerous annotations",
 			input: map[string]string{
-				"nginx.ingress.kubernetes.io/proxy-body-size":         "1000M",
-				"nginx.ingress.kubernetes.io/configuration-snippet":   "dangerous",
-				"nginx.ingress.kubernetes.io/ssl-redirect":            "true",
-				"nginx.ingress.kubernetes.io/server-snippet":          "also-dangerous",
-				"safe-key-with-newline":                               "value\ninjected",
+				"nginx.ingress.kubernetes.io/proxy-body-size":       "1000M",
+				"nginx.ingress.kubernetes.io/configuration-snippet": "dangerous",
+				"nginx.ingress.kubernetes.io/ssl-redirect":          "true",
+				"nginx.ingress.kubernetes.io/server-snippet":        "also-dangerous",
+				"safe-key-with-newline":                             "value\ninjected",
 			},
 			expected: map[string]string{
 				"nginx.ingress.kubernetes.io/proxy-body-size": "1000M",
@@ -1414,8 +1415,20 @@ func TestGenerateDeployment_V1Beta_SplitProbesAndGracefulShutdown(t *testing.T) 
 		require.NotNil(t, c.ReadinessProbe)
 		require.NotNil(t, c.StartupProbe)
 		assert.Equal(t, "/livez", c.LivenessProbe.HTTPGet.Path)
+		assert.Equal(t, intstr.FromInt(8088), c.LivenessProbe.HTTPGet.Port)
 		assert.Equal(t, "/readyz", c.ReadinessProbe.HTTPGet.Path)
+		assert.Equal(t, intstr.FromInt(8088), c.ReadinessProbe.HTTPGet.Port)
 		assert.Equal(t, "/startupz", c.StartupProbe.HTTPGet.Path)
+		assert.Equal(t, intstr.FromInt(8088), c.StartupProbe.HTTPGet.Port)
+		assert.Contains(t, c.Ports, corev1.ContainerPort{Name: "probe", ContainerPort: 8088})
+		assert.Contains(t, c.Env, corev1.EnvVar{Name: "MM_SERVICESETTINGS_PROBELISTENADDRESS", Value: ":8088"})
+
+		svc := GenerateServiceV1Beta(mm)
+		require.NotNil(t, svc)
+		for _, p := range svc.Spec.Ports {
+			assert.NotEqual(t, int32(8088), p.Port, "probe port must not be exposed on Service")
+			assert.NotEqual(t, "probe", p.Name, "probe port must not be exposed on Service")
+		}
 	})
 
 	t.Run("terminationGracePeriodSeconds derived from drain env vars", func(t *testing.T) {

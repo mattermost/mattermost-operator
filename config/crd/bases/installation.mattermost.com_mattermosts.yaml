@@ -3881,6 +3881,7 @@ spec:
                       Should be greater than or equal to the sum of server shutdown delay, WebSocket drain,
                       and HTTP shutdown timeout plus a safety margin.
                     format: int64
+                    minimum: 0
                     type: integer
                 type: object
               probes:
@@ -4189,7 +4190,7 @@ spec:
                   startupProbe:
                     description: |-
                       Defines the probe to check if the application has finished starting up.
-                      When unset and useSplitProbes is true, defaults to HTTP GET /startupz on port 8065.
+                      When unset and useSplitProbes is true, defaults to HTTP GET /startupz on port 8088.
                     properties:
                       exec:
                         description: Exec specifies a command to execute in the container.
@@ -4338,8 +4339,10 @@ spec:
                     type: object
                   useSplitProbes:
                     description: |-
-                      UseSplitProbes switches the default probe endpoints from /api/v4/system/ping
-                      to the split Kubernetes probe endpoints (/livez, /readyz, /startupz).
+                      UseSplitProbes switches the default probe endpoints from /api/v4/system/ping on port 8065
+                      to the split Kubernetes probe endpoints (/livez, /readyz, /startupz) on the dedicated probe
+                      port 8088 (configuring MM_SERVICESETTINGS_PROBELISTENADDRESS=:8088 without exposing port 8088
+                      on the Service or Ingress).
                       Defaults to false for backwards compatibility with older Mattermost server images.
                     type: boolean
                 type: object

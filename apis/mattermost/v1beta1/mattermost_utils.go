@@ -76,7 +76,51 @@ func (mm *Mattermost) SetDefaults() error {
 	if err := validateVolumes(mm.Spec.Volumes); err != nil {
 		return err
 	}
+	if err := validatePodTemplate(mm.Spec.PodTemplate); err != nil {
+		return err
+	}
+	if err := validateProbes(mm.Spec.Probes); err != nil {
+		return err
+	}
 
+	return nil
+}
+
+func validatePodTemplate(podTemplate *PodTemplate) error {
+	if podTemplate == nil {
+		return nil
+	}
+	if podTemplate.TerminationGracePeriodSeconds != nil && *podTemplate.TerminationGracePeriodSeconds < 0 {
+		return errors.New("podTemplate.terminationGracePeriodSeconds must be greater than or equal to 0")
+	}
+	return nil
+}
+
+func validateProbes(probes Probes) error {
+	for _, entry := range []struct {
+		name  string
+		probe corev1.Probe
+	}{
+		{name: "livenessProbe", probe: probes.LivenessProbe},
+		{name: "readinessProbe", probe: probes.ReadinessProbe},
+		{name: "startupProbe", probe: probes.StartupProbe},
+	} {
+		if entry.probe.InitialDelaySeconds < 0 {
+			return fmt.Errorf("probes.%s.initialDelaySeconds must be greater than or equal to 0", entry.name)
+		}
+		if entry.probe.PeriodSeconds < 0 {
+			return fmt.Errorf("probes.%s.periodSeconds must be greater than or equal to 0", entry.name)
+		}
+		if entry.probe.TimeoutSeconds < 0 {
+			return fmt.Errorf("probes.%s.timeoutSeconds must be greater than or equal to 0", entry.name)
+		}
+		if entry.probe.SuccessThreshold < 0 {
+			return fmt.Errorf("probes.%s.successThreshold must be greater than or equal to 0", entry.name)
+		}
+		if entry.probe.FailureThreshold < 0 {
+			return fmt.Errorf("probes.%s.failureThreshold must be greater than or equal to 0", entry.name)
+		}
+	}
 	return nil
 }
 

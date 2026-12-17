@@ -15,6 +15,9 @@ const (
 	readinessProbePath = "/readyz"
 	startupProbePath   = "/startupz"
 
+	defaultAppPort   = 8065
+	defaultProbePort = 8088
+
 	defaultShutdownGraceBufferSeconds = int64(15)
 	minShutdownGracePeriodSeconds     = int64(30)
 )
@@ -186,16 +189,18 @@ func isProbeConfigured(p corev1.Probe) bool {
 func setProbesV1Beta(probes mmv1beta.Probes) (*corev1.Probe, *corev1.Probe, *corev1.Probe) {
 	livenessPath := legacyProbePath
 	readinessPath := legacyProbePath
+	probePort := defaultAppPort
 	if probes.UseSplitProbes {
 		livenessPath = livenessProbePath
 		readinessPath = readinessProbePath
+		probePort = defaultProbePort
 	}
 
 	liveness := &corev1.Probe{
 		ProbeHandler: corev1.ProbeHandler{
 			HTTPGet: &corev1.HTTPGetAction{
 				Path: livenessPath,
-				Port: intstr.FromInt(8065),
+				Port: intstr.FromInt(probePort),
 			},
 		},
 		InitialDelaySeconds: 10,
@@ -208,7 +213,7 @@ func setProbesV1Beta(probes mmv1beta.Probes) (*corev1.Probe, *corev1.Probe, *cor
 		ProbeHandler: corev1.ProbeHandler{
 			HTTPGet: &corev1.HTTPGetAction{
 				Path: readinessPath,
-				Port: intstr.FromInt(8065),
+				Port: intstr.FromInt(probePort),
 			},
 		},
 		InitialDelaySeconds: 10,
@@ -227,7 +232,7 @@ func setProbesV1Beta(probes mmv1beta.Probes) (*corev1.Probe, *corev1.Probe, *cor
 			ProbeHandler: corev1.ProbeHandler{
 				HTTPGet: &corev1.HTTPGetAction{
 					Path: startupPath,
-					Port: intstr.FromInt(8065),
+					Port: intstr.FromInt(probePort),
 				},
 			},
 			InitialDelaySeconds: 10,

@@ -249,11 +249,13 @@ type Probes struct {
 	// +optional
 	ReadinessProbe v1.Probe `json:"readinessProbe,omitempty"`
 	// Defines the probe to check if the application has finished starting up.
-	// When unset and useSplitProbes is true, defaults to HTTP GET /startupz on port 8065.
+	// When unset and useSplitProbes is true, defaults to HTTP GET /startupz on port 8088.
 	// +optional
 	StartupProbe v1.Probe `json:"startupProbe,omitempty"`
-	// UseSplitProbes switches the default probe endpoints from /api/v4/system/ping
-	// to the split Kubernetes probe endpoints (/livez, /readyz, /startupz).
+	// UseSplitProbes switches the default probe endpoints from /api/v4/system/ping on port 8065
+	// to the split Kubernetes probe endpoints (/livez, /readyz, /startupz) on the dedicated probe
+	// port 8088 (configuring MM_SERVICESETTINGS_PROBELISTENADDRESS=:8088 without exposing port 8088
+	// on the Service or Ingress).
 	// Defaults to false for backwards compatibility with older Mattermost server images.
 	// +optional
 	UseSplitProbes bool `json:"useSplitProbes,omitempty"`
@@ -282,6 +284,7 @@ type PodTemplate struct {
 	// Defines the duration in seconds the pod needs to terminate gracefully.
 	// Should be greater than or equal to the sum of server shutdown delay, WebSocket drain,
 	// and HTTP shutdown timeout plus a safety margin.
+	// +kubebuilder:validation:Minimum=0
 	// +optional
 	TerminationGracePeriodSeconds *int64 `json:"terminationGracePeriodSeconds,omitempty"`
 }

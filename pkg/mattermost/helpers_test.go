@@ -359,7 +359,7 @@ func TestSetProbesV1Beta(t *testing.T) {
 			wantStartup: nil,
 		},
 		{
-			name: "split probes use /livez, /readyz, and /startupz",
+			name: "split probes use /livez, /readyz, and /startupz on dedicated probe port 8088",
 			probes: mmv1beta.Probes{
 				UseSplitProbes: true,
 			},
@@ -367,7 +367,7 @@ func TestSetProbesV1Beta(t *testing.T) {
 				ProbeHandler: corev1.ProbeHandler{
 					HTTPGet: &corev1.HTTPGetAction{
 						Path: "/livez",
-						Port: intstr.FromInt(8065),
+						Port: intstr.FromInt(8088),
 					},
 				},
 				InitialDelaySeconds: 10,
@@ -378,7 +378,7 @@ func TestSetProbesV1Beta(t *testing.T) {
 				ProbeHandler: corev1.ProbeHandler{
 					HTTPGet: &corev1.HTTPGetAction{
 						Path: "/readyz",
-						Port: intstr.FromInt(8065),
+						Port: intstr.FromInt(8088),
 					},
 				},
 				InitialDelaySeconds: 10,
@@ -389,7 +389,7 @@ func TestSetProbesV1Beta(t *testing.T) {
 				ProbeHandler: corev1.ProbeHandler{
 					HTTPGet: &corev1.HTTPGetAction{
 						Path: "/startupz",
-						Port: intstr.FromInt(8065),
+						Port: intstr.FromInt(8088),
 					},
 				},
 				InitialDelaySeconds: 10,
@@ -410,7 +410,7 @@ func TestSetProbesV1Beta(t *testing.T) {
 				ProbeHandler: corev1.ProbeHandler{
 					HTTPGet: &corev1.HTTPGetAction{
 						Path: "/livez",
-						Port: intstr.FromInt(8065),
+						Port: intstr.FromInt(8088),
 					},
 				},
 				InitialDelaySeconds: 10,
@@ -421,7 +421,7 @@ func TestSetProbesV1Beta(t *testing.T) {
 				ProbeHandler: corev1.ProbeHandler{
 					HTTPGet: &corev1.HTTPGetAction{
 						Path: "/readyz",
-						Port: intstr.FromInt(8065),
+						Port: intstr.FromInt(8088),
 					},
 				},
 				InitialDelaySeconds: 10,
@@ -432,7 +432,7 @@ func TestSetProbesV1Beta(t *testing.T) {
 				ProbeHandler: corev1.ProbeHandler{
 					HTTPGet: &corev1.HTTPGetAction{
 						Path: "/startupz",
-						Port: intstr.FromInt(8065),
+						Port: intstr.FromInt(8088),
 					},
 				},
 				InitialDelaySeconds: 10,
