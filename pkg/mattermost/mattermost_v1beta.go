@@ -518,6 +518,37 @@ func GenerateJobServerDeploymentV1Beta(mattermost *mmv1beta.Mattermost, db Datab
 	mattermostContainer.LivenessProbe = nil
 	mattermostContainer.ReadinessProbe = nil
 
+	if mattermost.Spec.JobServer != nil {
+		if mattermost.Spec.JobServer.Resources != nil {
+			mattermostContainer.Resources = *mattermost.Spec.JobServer.Resources
+		}
+		if mattermost.Spec.JobServer.EnableHealthProbe {
+			healthPort := int32(8068)
+			if mattermost.Spec.JobServer.HealthPort > 0 {
+				healthPort = mattermost.Spec.JobServer.HealthPort
+			}
+			mattermostContainer.Command = append(mattermostContainer.Command, fmt.Sprintf("--health-address=:%d", healthPort))
+			mattermostContainer.Ports = []corev1.ContainerPort{
+				{
+					Name:          "health",
+					ContainerPort: healthPort,
+				},
+			}
+			mattermostContainer.LivenessProbe = &corev1.Probe{
+				ProbeHandler: corev1.ProbeHandler{
+					HTTPGet: &corev1.HTTPGetAction{
+						Path: "/livez",
+						Port: intstr.FromInt32(healthPort),
+					},
+				},
+				InitialDelaySeconds: 10,
+				PeriodSeconds:       10,
+				TimeoutSeconds:      3,
+				FailureThreshold:    3,
+			}
+		}
+	}
+
 	deployment.Spec.Template.Spec.Containers = []corev1.Container{mattermostContainer}
 
 	return deployment

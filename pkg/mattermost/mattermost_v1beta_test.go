@@ -387,6 +387,27 @@ func TestGenerateJobServerDeployment_V1Beta(t *testing.T) {
 	jobServerdeployment = GenerateJobServerDeploymentV1Beta(mattermost, databaseConfig, fileStoreInfo, mattermost.Name, "", "service-account", "")
 	require.NotNil(t, jobServerdeployment)
 	assert.Equal(t, []string{"mattermost", "jobserver"}, jobServerdeployment.Spec.Template.Spec.Containers[0].Command)
+
+	t.Run("dedicated resources and health probe", func(t *testing.T) {
+		mattermost.Spec.JobServer = &mmv1beta.JobServer{
+			DedicatedJobServer: true,
+			EnableHealthProbe:  true,
+			Resources: &corev1.ResourceRequirements{
+				Requests: corev1.ResourceList{},
+			},
+		}
+		dep := GenerateJobServerDeploymentV1Beta(mattermost, databaseConfig, fileStoreInfo, mattermost.Name, "", "service-account", "")
+		require.NotNil(t, dep)
+		c := dep.Spec.Template.Spec.Containers[0]
+		assert.Equal(t, []string{"mattermost", "jobserver", "--health-address=:8068"}, c.Command)
+		assert.Equal(t, []corev1.ContainerPort{{Name: "health", ContainerPort: 8068}}, c.Ports)
+		require.NotNil(t, c.LivenessProbe)
+		assert.Equal(t, "/livez", c.LivenessProbe.HTTPGet.Path)
+		assert.Equal(t, int32(8068), c.LivenessProbe.HTTPGet.Port.IntVal)
+		assert.Equal(t, int32(3), c.LivenessProbe.TimeoutSeconds)
+		assert.Nil(t, c.ReadinessProbe)
+		assert.Equal(t, *mattermost.Spec.JobServer.Resources, c.Resources)
+	})
 }
 
 func TestGenerateDeployment_V1Beta(t *testing.T) {
@@ -1315,11 +1336,11 @@ func TestSanitizeIngressAnnotations(t *testing.T) {
 		{
 			name: "mixed safe and dangerous annotations",
 			input: map[string]string{
-				"nginx.ingress.kubernetes.io/proxy-body-size":         "1000M",
-				"nginx.ingress.kubernetes.io/configuration-snippet":   "dangerous",
-				"nginx.ingress.kubernetes.io/ssl-redirect":            "true",
-				"nginx.ingress.kubernetes.io/server-snippet":          "also-dangerous",
-				"safe-key-with-newline":                               "value\ninjected",
+				"nginx.ingress.kubernetes.io/proxy-body-size":       "1000M",
+				"nginx.ingress.kubernetes.io/configuration-snippet": "dangerous",
+				"nginx.ingress.kubernetes.io/ssl-redirect":          "true",
+				"nginx.ingress.kubernetes.io/server-snippet":        "also-dangerous",
+				"safe-key-with-newline":                             "value\ninjected",
 			},
 			expected: map[string]string{
 				"nginx.ingress.kubernetes.io/proxy-body-size": "1000M",
