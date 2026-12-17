@@ -27,12 +27,17 @@ const (
 	// while still tolerating a single transient probe error and removing draining pods promptly.
 	splitReadinessFailureThreshold = int32(2)
 
+	// Server graceful shutdown defaults (aligned with mattermost/mattermost#41143).
+	defaultShutdownDelaySeconds   = int64(5)
+	defaultWebSocketDrainSeconds  = int64(10)
+	defaultShutdownTimeoutSeconds = int64(15)
+
 	// defaultShutdownGraceBufferSeconds is added on top of (shutdown delay + WebSocket drain +
 	// HTTP shutdown timeout) when deriving terminationGracePeriodSeconds, giving post-HTTP cleanup
 	// (cluster stop, plugin deactivation, DB close) room to finish before SIGKILL.
-	// With 5s delay + 30s drain + 15s timeout, this yields 75s.
-	defaultShutdownGraceBufferSeconds = int64(25)
-	minShutdownGracePeriodSeconds     = int64(30)
+	// With server defaults (5s delay + 10s drain + 15s timeout), this yields 60s.
+	defaultShutdownGraceBufferSeconds = int64(30)
+	minShutdownGracePeriodSeconds     = int64(60)
 )
 
 // mergeStringMaps inserts (and overwrites) data into receiver map object from
@@ -278,30 +283,24 @@ func determineTerminationGracePeriodSeconds(podTemplate *mmv1beta.PodTemplate, e
 		return &v
 	}
 
-	var delay, drain, timeout int64
-	var configured bool
+	delay := defaultShutdownDelaySeconds
+	drain := defaultWebSocketDrainSeconds
+	timeout := defaultShutdownTimeoutSeconds
 	for _, env := range envVars {
 		switch env.Name {
 		case "MM_SERVICESETTINGS_SHUTDOWNDELAYSECONDS":
 			if v, err := strconv.ParseInt(env.Value, 10, 64); err == nil && v >= 0 {
 				delay = v
-				configured = true
 			}
 		case "MM_SERVICESETTINGS_WEBSOCKETDRAINSECONDS":
 			if v, err := strconv.ParseInt(env.Value, 10, 64); err == nil && v >= 0 {
 				drain = v
-				configured = true
 			}
 		case "MM_SERVICESETTINGS_SHUTDOWNTIMEOUTSECONDS":
 			if v, err := strconv.ParseInt(env.Value, 10, 64); err == nil && v >= 0 {
 				timeout = v
-				configured = true
 			}
 		}
-	}
-
-	if !configured {
-		return nil
 	}
 
 	grace := delay + drain + timeout + defaultShutdownGraceBufferSeconds

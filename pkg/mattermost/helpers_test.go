@@ -510,8 +510,8 @@ func TestDetermineTerminationGracePeriodSeconds(t *testing.T) {
 		want        *int64
 	}{
 		{
-			name: "unset returns nil for backwards compatibility",
-			want: nil,
+			name: "unset uses server defaults (5s delay + 10s drain + 15s timeout + 30s buffer = 60s)",
+			want: int64Ptr(60),
 		},
 		{
 			name: "explicit podTemplate value wins over env vars",
@@ -526,22 +526,36 @@ func TestDetermineTerminationGracePeriodSeconds(t *testing.T) {
 			want: int64Ptr(90),
 		},
 		{
-			name: "computed from shutdown drain env vars with 25s safety buffer",
+			name: "explicit podTemplate value below 60s is respected",
+			podTemplate: &mmv1beta.PodTemplate{
+				TerminationGracePeriodSeconds: int64Ptr(45),
+			},
+			want: int64Ptr(45),
+		},
+		{
+			name: "partial env var override keeps server defaults for unset vars",
+			envVars: []corev1.EnvVar{
+				{Name: "MM_SERVICESETTINGS_WEBSOCKETDRAINSECONDS", Value: "30"},
+			},
+			want: int64Ptr(80),
+		},
+		{
+			name: "computed from shutdown drain env vars with 30s safety buffer",
 			envVars: []corev1.EnvVar{
 				{Name: "MM_SERVICESETTINGS_SHUTDOWNDELAYSECONDS", Value: "5"},
 				{Name: "MM_SERVICESETTINGS_WEBSOCKETDRAINSECONDS", Value: "30"},
 				{Name: "MM_SERVICESETTINGS_SHUTDOWNTIMEOUTSECONDS", Value: "15"},
 			},
-			want: int64Ptr(75),
+			want: int64Ptr(80),
 		},
 		{
-			name: "small shutdown drain env vars enforce minimum 30s grace period",
+			name: "small shutdown drain env vars enforce minimum 60s grace period",
 			envVars: []corev1.EnvVar{
 				{Name: "MM_SERVICESETTINGS_SHUTDOWNDELAYSECONDS", Value: "1"},
 				{Name: "MM_SERVICESETTINGS_WEBSOCKETDRAINSECONDS", Value: "1"},
 				{Name: "MM_SERVICESETTINGS_SHUTDOWNTIMEOUTSECONDS", Value: "1"},
 			},
-			want: int64Ptr(30),
+			want: int64Ptr(60),
 		},
 	}
 

@@ -290,8 +290,9 @@ type PodTemplate struct {
 	ExtraLabels map[string]string `json:"extraLabels,omitempty"`
 	// Defines the duration in seconds the pod needs to terminate gracefully.
 	// Should be greater than or equal to the sum of server shutdown delay, WebSocket drain,
-	// and HTTP shutdown timeout plus a safety margin (when unset and shutdown env vars are
-	// configured, derived as delay + drain + timeout + 25s buffer, minimum 30s).
+	// and HTTP shutdown timeout plus a safety margin. When unset, derived from the effective
+	// shutdown settings (defaulting to 5s delay + 10s drain + 15s timeout) plus a 30s buffer,
+	// with a minimum of 60s.
 	// +kubebuilder:validation:Minimum=0
 	// +optional
 	TerminationGracePeriodSeconds *int64 `json:"terminationGracePeriodSeconds,omitempty"`

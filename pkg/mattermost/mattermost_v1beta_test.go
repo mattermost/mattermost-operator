@@ -1446,11 +1446,23 @@ func TestGenerateDeployment_V1Beta_SplitProbesAndGracefulShutdown(t *testing.T) 
 		dep := GenerateDeploymentV1Beta(mm, db, fs, mm.Name, "mm.example.com", "sa", "mattermost/mattermost-enterprise-edition:11.9.0")
 		require.NotNil(t, dep)
 		require.NotNil(t, dep.Spec.Template.Spec.TerminationGracePeriodSeconds)
-		assert.Equal(t, int64(75), *dep.Spec.Template.Spec.TerminationGracePeriodSeconds)
+		assert.Equal(t, int64(80), *dep.Spec.Template.Spec.TerminationGracePeriodSeconds)
 
 		c := dep.Spec.Template.Spec.Containers[0]
 		assert.Equal(t, "/api/v4/system/ping", c.LivenessProbe.HTTPGet.Path)
 		assert.Equal(t, "/api/v4/system/ping", c.ReadinessProbe.HTTPGet.Path)
 		assert.Nil(t, c.StartupProbe)
+	})
+
+	t.Run("terminationGracePeriodSeconds defaults to 60s when shutdown env vars are unset", func(t *testing.T) {
+		mm := &mmv1beta.Mattermost{
+			ObjectMeta: metav1.ObjectMeta{Name: "test-mm", Namespace: "default"},
+			Spec:       mmv1beta.MattermostSpec{},
+		}
+
+		dep := GenerateDeploymentV1Beta(mm, db, fs, mm.Name, "mm.example.com", "sa", "mattermost/mattermost-enterprise-edition:11.9.0")
+		require.NotNil(t, dep)
+		require.NotNil(t, dep.Spec.Template.Spec.TerminationGracePeriodSeconds)
+		assert.Equal(t, int64(60), *dep.Spec.Template.Spec.TerminationGracePeriodSeconds)
 	})
 }
