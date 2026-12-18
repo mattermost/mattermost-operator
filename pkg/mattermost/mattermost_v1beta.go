@@ -369,14 +369,6 @@ func GenerateDeploymentV1Beta(mattermost *mmv1beta.Mattermost, db DatabaseConfig
 		)
 	}
 
-	// Enable dedicated probe listener when split probes are enabled
-	if mattermost.Spec.Probes.UseSplitProbes {
-		envVarGeneral = append(envVarGeneral, corev1.EnvVar{
-			Name:  "MM_SERVICESETTINGS_PROBELISTENADDRESS",
-			Value: fmt.Sprintf(":%d", resolveProbePort(mattermost.Spec.Probes)),
-		})
-	}
-
 	// Prepare annotations
 	podAnnotations := map[string]string{}
 
@@ -406,6 +398,16 @@ func GenerateDeploymentV1Beta(mattermost *mmv1beta.Mattermost, db DatabaseConfig
 
 	// Merge our custom env vars in.
 	envVars = mergeEnvVars(envVars, mattermost.Spec.MattermostEnv)
+
+	// Split probes listen on spec.probes.probePort. Apply that address after the
+	// user env merge so MM_SERVICESETTINGS_PROBELISTENADDRESS cannot point the
+	// process at a different port than the probes.
+	if mattermost.Spec.Probes.UseSplitProbes {
+		envVars = mergeEnvVars(envVars, []corev1.EnvVar{{
+			Name:  "MM_SERVICESETTINGS_PROBELISTENADDRESS",
+			Value: fmt.Sprintf(":%d", resolveProbePort(mattermost.Spec.Probes)),
+		}})
+	}
 
 	maxUnavailable := intstr.FromInt(defaultMaxUnavailable)
 	maxSurge := intstr.FromInt(defaultMaxSurge)

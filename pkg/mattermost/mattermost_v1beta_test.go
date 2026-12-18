@@ -1467,4 +1467,24 @@ func TestGenerateDeployment_V1Beta_SplitProbesAndGracefulShutdown(t *testing.T) 
 		require.NotNil(t, dep.Spec.Template.Spec.TerminationGracePeriodSeconds)
 		assert.Equal(t, int64(60), *dep.Spec.Template.Spec.TerminationGracePeriodSeconds)
 	})
+
+	t.Run("split probe listener stays on probePort when mattermostEnv overrides it", func(t *testing.T) {
+		mm := &mmv1beta.Mattermost{
+			ObjectMeta: metav1.ObjectMeta{Name: "test-mm", Namespace: "default"},
+			Spec: mmv1beta.MattermostSpec{
+				Probes: mmv1beta.Probes{UseSplitProbes: true, ProbePort: 9090},
+				MattermostEnv: []corev1.EnvVar{
+					{Name: "MM_SERVICESETTINGS_PROBELISTENADDRESS", Value: ":8088"},
+				},
+			},
+		}
+
+		dep := GenerateDeploymentV1Beta(mm, db, fs, mm.Name, "mm.example.com", "sa", "mattermost/mattermost-enterprise-edition:11.9.0")
+		require.NotNil(t, dep)
+		c := dep.Spec.Template.Spec.Containers[0]
+		assert.Equal(t, intstr.FromInt(9090), c.LivenessProbe.HTTPGet.Port)
+		assert.Equal(t, intstr.FromInt(9090), c.ReadinessProbe.HTTPGet.Port)
+		assert.Equal(t, intstr.FromInt(9090), c.StartupProbe.HTTPGet.Port)
+		assert.Contains(t, c.Env, corev1.EnvVar{Name: "MM_SERVICESETTINGS_PROBELISTENADDRESS", Value: ":9090"})
+	})
 }

@@ -193,6 +193,9 @@ func applyProbeOverrides(base *corev1.Probe, custom corev1.Probe) {
 	if custom.SuccessThreshold != 0 {
 		base.SuccessThreshold = custom.SuccessThreshold
 	}
+	if custom.TerminationGracePeriodSeconds != nil {
+		base.TerminationGracePeriodSeconds = custom.TerminationGracePeriodSeconds
+	}
 }
 
 func isProbeConfigured(p corev1.Probe) bool {
@@ -201,7 +204,8 @@ func isProbeConfigured(p corev1.Probe) bool {
 		p.PeriodSeconds != 0 ||
 		p.TimeoutSeconds != 0 ||
 		p.FailureThreshold != 0 ||
-		p.SuccessThreshold != 0
+		p.SuccessThreshold != 0 ||
+		p.TerminationGracePeriodSeconds != nil
 }
 
 func resolveProbePort(probes mmv1beta.Probes) int32 {

@@ -324,6 +324,7 @@ func TestSetProbes(t *testing.T) {
 }
 
 func TestSetProbesV1Beta(t *testing.T) {
+	probeGrace := int64(45)
 	tests := []struct {
 		name          string
 		probes        mmv1beta.Probes
@@ -486,6 +487,52 @@ func TestSetProbesV1Beta(t *testing.T) {
 				InitialDelaySeconds: 10,
 				PeriodSeconds:       10,
 				FailureThreshold:    20,
+			},
+		},
+		{
+			name: "startup probe terminationGracePeriodSeconds alone enables and copies the probe",
+			probes: mmv1beta.Probes{
+				StartupProbe: corev1.Probe{
+					TerminationGracePeriodSeconds: &probeGrace,
+				},
+				LivenessProbe: corev1.Probe{
+					TerminationGracePeriodSeconds: &probeGrace,
+				},
+			},
+			wantLiveness: &corev1.Probe{
+				ProbeHandler: corev1.ProbeHandler{
+					HTTPGet: &corev1.HTTPGetAction{
+						Path: "/api/v4/system/ping",
+						Port: intstr.FromInt(8065),
+					},
+				},
+				InitialDelaySeconds:           10,
+				PeriodSeconds:                 10,
+				FailureThreshold:              3,
+				TerminationGracePeriodSeconds: &probeGrace,
+			},
+			wantReadiness: &corev1.Probe{
+				ProbeHandler: corev1.ProbeHandler{
+					HTTPGet: &corev1.HTTPGetAction{
+						Path: "/api/v4/system/ping",
+						Port: intstr.FromInt(8065),
+					},
+				},
+				InitialDelaySeconds: 10,
+				PeriodSeconds:       5,
+				FailureThreshold:    6,
+			},
+			wantStartup: &corev1.Probe{
+				ProbeHandler: corev1.ProbeHandler{
+					HTTPGet: &corev1.HTTPGetAction{
+						Path: "/api/v4/system/ping",
+						Port: intstr.FromInt(8065),
+					},
+				},
+				InitialDelaySeconds:           10,
+				PeriodSeconds:                 10,
+				FailureThreshold:              30,
+				TerminationGracePeriodSeconds: &probeGrace,
 			},
 		},
 	}
