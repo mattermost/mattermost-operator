@@ -1154,6 +1154,48 @@ func TestGenerateDeployment_V1Beta(t *testing.T) {
 	})
 }
 
+func TestGenerateDeploymentV1BetaClusterEnv(t *testing.T) {
+	int32Ptr := func(v int32) *int32 { return &v }
+
+	tests := []struct {
+		name     string
+		replicas *int32
+		want     map[string]string
+	}{
+		{name: "nil replicas", want: nil},
+		{name: "negative replicas", replicas: int32Ptr(-1), want: nil},
+		{name: "zero replicas", replicas: int32Ptr(0), want: nil},
+		{name: "one replica", replicas: int32Ptr(1), want: nil},
+		{
+			name:     "two replicas",
+			replicas: int32Ptr(2),
+			want: map[string]string{
+				"MM_CLUSTERSETTINGS_ENABLE":      "true",
+				"MM_CLUSTERSETTINGS_CLUSTERNAME": "production",
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mattermost := &mmv1beta.Mattermost{
+				Spec: mmv1beta.MattermostSpec{Replicas: tt.replicas},
+			}
+			deployment := GenerateDeploymentV1Beta(mattermost, &MySQLDBConfig{}, NewOperatorManagedFileStoreInfo(mattermost, "minio-secret", "http://minio"), "", "", "service-account", "")
+			require.NotNil(t, deployment)
+			env := mmv1beta.GetMattermostAppContainerFromDeployment(deployment).Env
+			if tt.want == nil {
+				assertEnvVarNotExist(t, "MM_CLUSTERSETTINGS_ENABLE", env)
+				assertEnvVarNotExist(t, "MM_CLUSTERSETTINGS_CLUSTERNAME", env)
+				return
+			}
+			for name, value := range tt.want {
+				assertEnvVarEqual(t, name, value, env)
+			}
+		})
+	}
+}
+
 func TestGenerateDeployment_V1Beta_UnmanagedDatabase(t *testing.T) {
 	mattermost := &mmv1beta.Mattermost{
 		ObjectMeta: metav1.ObjectMeta{Name: "mm", Namespace: "default"},
