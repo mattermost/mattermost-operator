@@ -535,6 +535,37 @@ func TestSetProbesV1Beta(t *testing.T) {
 				TerminationGracePeriodSeconds: &probeGrace,
 			},
 		},
+		{
+			name: "readiness probe terminationGracePeriodSeconds is not copied",
+			probes: mmv1beta.Probes{
+				ReadinessProbe: corev1.Probe{
+					TerminationGracePeriodSeconds: &probeGrace,
+				},
+			},
+			wantLiveness: &corev1.Probe{
+				ProbeHandler: corev1.ProbeHandler{
+					HTTPGet: &corev1.HTTPGetAction{
+						Path: "/api/v4/system/ping",
+						Port: intstr.FromInt(8065),
+					},
+				},
+				InitialDelaySeconds: 10,
+				PeriodSeconds:       10,
+				FailureThreshold:    3,
+			},
+			wantReadiness: &corev1.Probe{
+				ProbeHandler: corev1.ProbeHandler{
+					HTTPGet: &corev1.HTTPGetAction{
+						Path: "/api/v4/system/ping",
+						Port: intstr.FromInt(8065),
+					},
+				},
+				InitialDelaySeconds: 10,
+				PeriodSeconds:       5,
+				FailureThreshold:    6,
+			},
+			wantStartup: nil,
+		},
 	}
 
 	for _, tt := range tests {

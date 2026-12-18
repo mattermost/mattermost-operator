@@ -256,6 +256,8 @@ func setProbesV1Beta(probes mmv1beta.Probes) (*corev1.Probe, *corev1.Probe, *cor
 		FailureThreshold:    readinessFailureThreshold,
 	}
 	applyProbeOverrides(readiness, probes.ReadinessProbe)
+	// Kubernetes rejects terminationGracePeriodSeconds on a readiness probe.
+	readiness.TerminationGracePeriodSeconds = nil
 
 	var startup *corev1.Probe
 	if probes.UseSplitProbes || isProbeConfigured(probes.StartupProbe) {

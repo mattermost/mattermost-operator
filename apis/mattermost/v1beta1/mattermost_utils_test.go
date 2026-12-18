@@ -412,6 +412,36 @@ func TestMattermost_SetDefaults_Validation(t *testing.T) {
 			wantErr: "probes.probePort must be between 1 and 65535",
 		},
 		{
+			name: "readinessProbe terminationGracePeriodSeconds rejected",
+			spec: MattermostSpec{
+				Ingress: &Ingress{Enabled: false},
+				Probes: Probes{
+					ReadinessProbe: v1.Probe{TerminationGracePeriodSeconds: &zero},
+				},
+			},
+			wantErr: "probes.readinessProbe.terminationGracePeriodSeconds must not be set",
+		},
+		{
+			name: "zero livenessProbe terminationGracePeriodSeconds rejected",
+			spec: MattermostSpec{
+				Ingress: &Ingress{Enabled: false},
+				Probes: Probes{
+					LivenessProbe: v1.Probe{TerminationGracePeriodSeconds: &zero},
+				},
+			},
+			wantErr: "probes.livenessProbe.terminationGracePeriodSeconds must be greater than 0",
+		},
+		{
+			name: "negative startupProbe terminationGracePeriodSeconds rejected",
+			spec: MattermostSpec{
+				Ingress: &Ingress{Enabled: false},
+				Probes: Probes{
+					StartupProbe: v1.Probe{TerminationGracePeriodSeconds: &neg1},
+				},
+			},
+			wantErr: "probes.startupProbe.terminationGracePeriodSeconds must be greater than 0",
+		},
+		{
 			name: "negative readinessProbe timeoutSeconds rejected",
 			spec: MattermostSpec{
 				Ingress: &Ingress{Enabled: false},

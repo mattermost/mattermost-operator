@@ -124,6 +124,20 @@ func validateProbes(probes Probes) error {
 			return fmt.Errorf("probes.%s.failureThreshold must be greater than or equal to 0", entry.name)
 		}
 	}
+	if probes.ReadinessProbe.TerminationGracePeriodSeconds != nil {
+		return errors.New("probes.readinessProbe.terminationGracePeriodSeconds must not be set")
+	}
+	for _, entry := range []struct {
+		name  string
+		probe corev1.Probe
+	}{
+		{name: "livenessProbe", probe: probes.LivenessProbe},
+		{name: "startupProbe", probe: probes.StartupProbe},
+	} {
+		if entry.probe.TerminationGracePeriodSeconds != nil && *entry.probe.TerminationGracePeriodSeconds <= 0 {
+			return fmt.Errorf("probes.%s.terminationGracePeriodSeconds must be greater than 0", entry.name)
+		}
+	}
 	return nil
 }
 
