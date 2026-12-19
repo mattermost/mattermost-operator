@@ -305,6 +305,23 @@ type JobServer struct {
 	// configured to run jobs.
 	// +optional
 	DedicatedJobServer bool `json:"dedicatedJobServer,omitempty"`
+	// Resources defines dedicated resource requests and limits for the job server container.
+	// When unset, the job server inherits spec.scheduling.resources.
+	// +optional
+	Resources *v1.ResourceRequirements `json:"resources,omitempty"`
+	// EnableHealthProbe enables the job server HTTP health listener (--health-address)
+	// and configures a Kubernetes livenessProbe on /livez.
+	// Requires Mattermost 12.4 or newer, as older versions do not support --health-address.
+	// Defaults to false for backwards compatibility with Mattermost versions without --health-address.
+	// +optional
+	EnableHealthProbe bool `json:"enableHealthProbe,omitempty"`
+	// HealthPort defines the container port used for the job server --health-address listener
+	// and /livez liveness probe when enableHealthProbe is true (requires Mattermost 12.4 or newer).
+	// Defaults to 8068.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=65535
+	// +optional
+	HealthPort int32 `json:"healthPort,omitempty"`
 }
 
 // PodExtensions specify customized extensions for a pod.

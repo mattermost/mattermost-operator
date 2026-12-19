@@ -50,6 +50,7 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `external` _[ExternalDatabase](#externaldatabase)_ | Defines the configuration of and external database. |  | Optional: \{\} <br /> |
 | `operatorManaged` _[OperatorManagedDatabase](#operatormanageddatabase)_ | Defines the configuration of database managed by Kubernetes operator. |  | Optional: \{\} <br /> |
+| `unmanaged` _boolean_ | Unmanaged disables all operator database configuration. The user is<br />responsible for supplying MM_SQLSETTINGS_* via spec.mattermostEnv.<br />When true, External and OperatorManaged are ignored. |  | Optional: \{\} <br /> |
 | `disableReadinessCheck` _boolean_ | DisableReadinessCheck instructs Operator to not add init container responsible for checking DB access.<br />Can be used to define custom init containers specified in `spec.PodExtensions.InitContainers`. |  | Optional: \{\} <br /> |
 | `readinessCheck` _[DatabaseReadinessCheck](#databasereadinesscheck)_ | ReadinessCheck configures *how* the readiness init container is built.<br />When nil (default), the Operator uses the legacy "external" mode<br />(postgres:13 / appropriate/curl images). Ignored when<br />DisableReadinessCheck is true. Currently only consulted for the<br />external-database path; operator-managed databases always use the<br />legacy probe. |  | Optional: \{\} <br /> |
 
@@ -120,7 +121,8 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `secret` _string_ | Secret contains data necessary to connect to the external database.<br />The Kubernetes Secret should contain:<br />  - Key: DB_CONNECTION_STRING \| Value: Full database connection string.<br />It can also contain optional fields, such as:<br />  - Key: MM_SQLSETTINGS_DATASOURCEREPLICAS \| Value: Connection string to read replicas of the database.<br />  - Key: DB_CONNECTION_CHECK_URL \| Value: The URL used for checking that the database is accessible.<br />    Omitting this value in the secret will cause Operator to skip adding init container for database check. |  |  |
+| `secret` _string_ | Secret contains data necessary to connect to the external database.<br />The Kubernetes Secret should contain:<br />  - Key: DB_CONNECTION_STRING (or the key configured via connectionStringKey) \| Value: Full database connection string.<br />It can also contain optional fields, such as:<br />  - Key: MM_SQLSETTINGS_DATASOURCEREPLICAS \| Value: Connection string to read replicas of the database.<br />  - Key: DB_CONNECTION_CHECK_URL \| Value: The URL used for checking that the database is accessible.<br />    Omitting this value in the secret will cause Operator to skip adding init container for database check. |  |  |
+| `connectionStringKey` _string_ | ConnectionStringKey overrides the Secret key used to resolve the database<br />connection string. Defaults to "DB_CONNECTION_STRING". Useful when the<br />referenced Secret is produced by another operator (e.g. cloudnative-pg<br />exposes the URI under the "uri" key). When set, the Operator will also<br />fall back to this key for MM_SQLSETTINGS_DATASOURCE when no<br />MM_SQLSETTINGS_DATASOURCE entry is present in the Secret. |  | MaxLength: 253 <br />MinLength: 1 <br />Pattern: `^[-._a-zA-Z0-9]+$` <br />Optional: \{\} <br /> |
 
 
 #### ExternalFileStore
@@ -230,6 +232,9 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `dedicatedJobServer` _boolean_ | Determines whether to create a dedicated Mattermost server deployment<br />which is configured to run scheduled jobs. This deployment will receive<br />no user traffic and the primary Mattermost deployment will no longer be<br />configured to run jobs. |  | Optional: \{\} <br /> |
+| `resources` _[ResourceRequirements](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.33/#resourcerequirements-v1-core)_ | Resources defines dedicated resource requests and limits for the job server container.<br />When unset, the job server inherits spec.scheduling.resources. |  | Optional: \{\} <br /> |
+| `enableHealthProbe` _boolean_ | EnableHealthProbe enables the job server HTTP health listener (--health-address)<br />and configures a Kubernetes livenessProbe on /livez.<br />Requires Mattermost 12.4 or newer, as older versions do not support --health-address.<br />Defaults to false for backwards compatibility with Mattermost versions without --health-address. |  | Optional: \{\} <br /> |
+| `healthPort` _integer_ | HealthPort defines the container port used for the job server --health-address listener<br />and /livez liveness probe when enableHealthProbe is true (requires Mattermost 12.4 or newer).<br />Defaults to 8068. |  | Maximum: 65535 <br />Minimum: 1 <br />Optional: \{\} <br /> |
 
 
 #### LocalFileStore
