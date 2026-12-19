@@ -678,4 +678,3 @@ func TestValidateDBCheckURL_PostgreSQLScheme(t *testing.T) {
 			validateDBCheckURL("postgresql://user:pass@my-db:5432/mydb", "unknown"))
 	})
 }
-

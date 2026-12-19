@@ -337,7 +337,8 @@ func GenerateDeploymentV1Beta(mattermost *mmv1beta.Mattermost, db DatabaseConfig
 	}
 
 	// General settings
-	envVarGeneral := generalMattermostEnvVars(siteURLFromHost(ingressHost))
+	enableClustering := mattermost.Spec.Replicas != nil && *mattermost.Spec.Replicas > 1
+	envVarGeneral := generalMattermostEnvVarsForReplicas(siteURLFromHost(ingressHost), enableClustering)
 
 	// Determine max file size
 	bodySize := strconv.Itoa(defaultMaxFileSize * sizeMB)
