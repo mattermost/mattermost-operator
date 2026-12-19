@@ -76,6 +76,9 @@ func (mm *Mattermost) SetDefaults() error {
 	if err := validateVolumes(mm.Spec.Volumes); err != nil {
 		return err
 	}
+	if mm.Spec.JobServer != nil && (mm.Spec.JobServer.HealthPort < 0 || mm.Spec.JobServer.HealthPort > 65535) {
+		return errors.New("jobServer.healthPort must be between 1 and 65535")
+	}
 
 	if err := validatePodDisruptionBudget(mm.Spec.PodDisruptionBudget); err != nil {
 		return err

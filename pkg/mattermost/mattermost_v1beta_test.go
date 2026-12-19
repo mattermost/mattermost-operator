@@ -387,6 +387,27 @@ func TestGenerateJobServerDeployment_V1Beta(t *testing.T) {
 	jobServerdeployment = GenerateJobServerDeploymentV1Beta(mattermost, databaseConfig, fileStoreInfo, mattermost.Name, "", "service-account", "")
 	require.NotNil(t, jobServerdeployment)
 	assert.Equal(t, []string{"mattermost", "jobserver"}, jobServerdeployment.Spec.Template.Spec.Containers[0].Command)
+
+	t.Run("dedicated resources and health probe", func(t *testing.T) {
+		mattermost.Spec.JobServer = &mmv1beta.JobServer{
+			DedicatedJobServer: true,
+			EnableHealthProbe:  true,
+			Resources: &corev1.ResourceRequirements{
+				Requests: corev1.ResourceList{},
+			},
+		}
+		dep := GenerateJobServerDeploymentV1Beta(mattermost, databaseConfig, fileStoreInfo, mattermost.Name, "", "service-account", "")
+		require.NotNil(t, dep)
+		c := dep.Spec.Template.Spec.Containers[0]
+		assert.Equal(t, []string{"mattermost", "jobserver", "--health-address=:8068"}, c.Command)
+		assert.Equal(t, []corev1.ContainerPort{{Name: "health", ContainerPort: 8068}}, c.Ports)
+		require.NotNil(t, c.LivenessProbe)
+		assert.Equal(t, "/livez", c.LivenessProbe.HTTPGet.Path)
+		assert.Equal(t, int32(8068), c.LivenessProbe.HTTPGet.Port.IntVal)
+		assert.Equal(t, int32(3), c.LivenessProbe.TimeoutSeconds)
+		assert.Nil(t, c.ReadinessProbe)
+		assert.Equal(t, *mattermost.Spec.JobServer.Resources, c.Resources)
+	})
 }
 
 func TestGenerateDeployment_V1Beta(t *testing.T) {
@@ -886,8 +907,13 @@ func TestGenerateDeployment_V1Beta(t *testing.T) {
 			assertEnvVarExists(t, "MM_METRICSSETTINGS_LISTENADDRESS", mattermostAppContainer.Env)
 			assertEnvVarExists(t, "MM_METRICSSETTINGS_ENABLE", mattermostAppContainer.Env)
 			assertEnvVarExists(t, "MM_PLUGINSETTINGS_ENABLEUPLOADS", mattermostAppContainer.Env)
-			assertEnvVarExists(t, "MM_CLUSTERSETTINGS_ENABLE", mattermostAppContainer.Env)
-			assertEnvVarExists(t, "MM_CLUSTERSETTINGS_CLUSTERNAME", mattermostAppContainer.Env)
+			if mattermost.Spec.Replicas != nil && *mattermost.Spec.Replicas > 1 {
+				assertEnvVarEqual(t, "MM_CLUSTERSETTINGS_ENABLE", "true", mattermostAppContainer.Env)
+				assertEnvVarEqual(t, "MM_CLUSTERSETTINGS_CLUSTERNAME", "production", mattermostAppContainer.Env)
+			} else {
+				assertEnvVarNotExist(t, "MM_CLUSTERSETTINGS_ENABLE", mattermostAppContainer.Env)
+				assertEnvVarNotExist(t, "MM_CLUSTERSETTINGS_CLUSTERNAME", mattermostAppContainer.Env)
+			}
 			assertEnvVarExists(t, "MM_FILESETTINGS_MAXFILESIZE", mattermostAppContainer.Env)
 			assertEnvVarExists(t, "MM_INSTALL_TYPE", mattermostAppContainer.Env)
 
@@ -1147,6 +1173,48 @@ func TestGenerateDeployment_V1Beta(t *testing.T) {
 
 		assertEnvVarEqual(t, "MM_SERVICESETTINGS_SITEURL", "https://my-mattermost.com", mattermostAppContainer.Env)
 	})
+}
+
+func TestGenerateDeploymentV1BetaClusterEnv(t *testing.T) {
+	int32Ptr := func(v int32) *int32 { return &v }
+
+	tests := []struct {
+		name     string
+		replicas *int32
+		want     map[string]string
+	}{
+		{name: "nil replicas", want: nil},
+		{name: "negative replicas", replicas: int32Ptr(-1), want: nil},
+		{name: "zero replicas", replicas: int32Ptr(0), want: nil},
+		{name: "one replica", replicas: int32Ptr(1), want: nil},
+		{
+			name:     "two replicas",
+			replicas: int32Ptr(2),
+			want: map[string]string{
+				"MM_CLUSTERSETTINGS_ENABLE":      "true",
+				"MM_CLUSTERSETTINGS_CLUSTERNAME": "production",
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mattermost := &mmv1beta.Mattermost{
+				Spec: mmv1beta.MattermostSpec{Replicas: tt.replicas},
+			}
+			deployment := GenerateDeploymentV1Beta(mattermost, &MySQLDBConfig{}, NewOperatorManagedFileStoreInfo(mattermost, "minio-secret", "http://minio"), "", "", "service-account", "")
+			require.NotNil(t, deployment)
+			env := mmv1beta.GetMattermostAppContainerFromDeployment(deployment).Env
+			if tt.want == nil {
+				assertEnvVarNotExist(t, "MM_CLUSTERSETTINGS_ENABLE", env)
+				assertEnvVarNotExist(t, "MM_CLUSTERSETTINGS_CLUSTERNAME", env)
+				return
+			}
+			for name, value := range tt.want {
+				assertEnvVarEqual(t, name, value, env)
+			}
+		})
+	}
 }
 
 func TestGenerateDeployment_V1Beta_UnmanagedDatabase(t *testing.T) {

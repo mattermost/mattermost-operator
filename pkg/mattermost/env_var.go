@@ -7,6 +7,10 @@ import (
 )
 
 func generalMattermostEnvVars(siteURL string) []corev1.EnvVar {
+	return generalMattermostEnvVarsForReplicas(siteURL, true)
+}
+
+func generalMattermostEnvVarsForReplicas(siteURL string, enableClustering bool) []corev1.EnvVar {
 	envs := []corev1.EnvVar{
 		{
 			Name:  "MM_PLUGINSETTINGS_ENABLEUPLOADS",
@@ -21,17 +25,22 @@ func generalMattermostEnvVars(siteURL string) []corev1.EnvVar {
 			Value: ":8067",
 		},
 		{
-			Name:  "MM_CLUSTERSETTINGS_ENABLE",
-			Value: "true",
-		},
-		{
-			Name:  "MM_CLUSTERSETTINGS_CLUSTERNAME",
-			Value: "production",
-		},
-		{
 			Name:  "MM_INSTALL_TYPE",
 			Value: "kubernetes-operator",
 		},
+	}
+
+	if enableClustering {
+		envs = append(envs,
+			corev1.EnvVar{
+				Name:  "MM_CLUSTERSETTINGS_ENABLE",
+				Value: "true",
+			},
+			corev1.EnvVar{
+				Name:  "MM_CLUSTERSETTINGS_CLUSTERNAME",
+				Value: "production",
+			},
+		)
 	}
 
 	if siteURL != "" {

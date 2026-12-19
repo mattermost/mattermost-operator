@@ -232,6 +232,9 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `dedicatedJobServer` _boolean_ | Determines whether to create a dedicated Mattermost server deployment<br />which is configured to run scheduled jobs. This deployment will receive<br />no user traffic and the primary Mattermost deployment will no longer be<br />configured to run jobs. |  | Optional: \{\} <br /> |
+| `resources` _[ResourceRequirements](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.33/#resourcerequirements-v1-core)_ | Resources defines dedicated resource requests and limits for the job server container.<br />When unset, the job server inherits spec.scheduling.resources. |  | Optional: \{\} <br /> |
+| `enableHealthProbe` _boolean_ | EnableHealthProbe enables the job server HTTP health listener (--health-address)<br />and configures a Kubernetes livenessProbe on /livez.<br />Requires Mattermost 12.4 or newer, as older versions do not support --health-address.<br />Defaults to false for backwards compatibility with Mattermost versions without --health-address. |  | Optional: \{\} <br /> |
+| `healthPort` _integer_ | HealthPort defines the container port used for the job server --health-address listener<br />and /livez liveness probe when enableHealthProbe is true (requires Mattermost 12.4 or newer).<br />Defaults to 8068. |  | Maximum: 65535 <br />Minimum: 1 <br />Optional: \{\} <br /> |
 
 
 #### LocalFileStore
