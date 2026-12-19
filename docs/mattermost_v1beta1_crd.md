@@ -430,8 +430,8 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `enabled` _boolean_ | Enabled controls whether a PodDisruptionBudget is created when replicas > 1.<br />Defaults to true when replicas > 1. |  | Optional: \{\} <br /> |
-| `minAvailable` _[IntOrString](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.33/#intorstring-intstr-util)_ | MinAvailable specifies the minimum number or percentage of pods that must be available.<br />Defaults to 1 when neither minAvailable nor maxUnavailable is set. |  | Optional: \{\} <br /> |
-| `maxUnavailable` _[IntOrString](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.33/#intorstring-intstr-util)_ | MaxUnavailable specifies the maximum number or percentage of pods that can be unavailable. |  | Optional: \{\} <br /> |
+| `minAvailable` _[IntOrString](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.33/#intorstring-intstr-util)_ | MinAvailable specifies the minimum number or percentage of pods that must be available.<br />Mutually exclusive with maxUnavailable.<br />Defaults to 1 when neither minAvailable nor maxUnavailable is set. |  | Optional: \{\} <br /> |
+| `maxUnavailable` _[IntOrString](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.33/#intorstring-intstr-util)_ | MaxUnavailable specifies the maximum number or percentage of pods that can be unavailable.<br />Mutually exclusive with minAvailable. |  | Optional: \{\} <br /> |
 
 
 #### PodExtensions

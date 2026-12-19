@@ -250,16 +250,19 @@ type Scheduling struct {
 }
 
 // PodDisruptionBudget defines configuration for the PodDisruptionBudget of Mattermost pods.
+// +kubebuilder:validation:XValidation:rule="!(has(self.minAvailable) && has(self.maxUnavailable))",message="minAvailable and maxUnavailable are mutually exclusive"
 type PodDisruptionBudget struct {
 	// Enabled controls whether a PodDisruptionBudget is created when replicas > 1.
 	// Defaults to true when replicas > 1.
 	// +optional
 	Enabled *bool `json:"enabled,omitempty"`
 	// MinAvailable specifies the minimum number or percentage of pods that must be available.
+	// Mutually exclusive with maxUnavailable.
 	// Defaults to 1 when neither minAvailable nor maxUnavailable is set.
 	// +optional
 	MinAvailable *intstr.IntOrString `json:"minAvailable,omitempty"`
 	// MaxUnavailable specifies the maximum number or percentage of pods that can be unavailable.
+	// Mutually exclusive with minAvailable.
 	// +optional
 	MaxUnavailable *intstr.IntOrString `json:"maxUnavailable,omitempty"`
 }

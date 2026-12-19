@@ -724,8 +724,9 @@ spec:
                     anyOf:
                     - type: integer
                     - type: string
-                    description: MaxUnavailable specifies the maximum number or percentage
-                      of pods that can be unavailable.
+                    description: |-
+                      MaxUnavailable specifies the maximum number or percentage of pods that can be unavailable.
+                      Mutually exclusive with minAvailable.
                     x-kubernetes-int-or-string: true
                   minAvailable:
                     anyOf:
@@ -733,9 +734,13 @@ spec:
                     - type: string
                     description: |-
                       MinAvailable specifies the minimum number or percentage of pods that must be available.
+                      Mutually exclusive with maxUnavailable.
                       Defaults to 1 when neither minAvailable nor maxUnavailable is set.
                     x-kubernetes-int-or-string: true
                 type: object
+                x-kubernetes-validations:
+                - message: minAvailable and maxUnavailable are mutually exclusive
+                  rule: '!(has(self.minAvailable) && has(self.maxUnavailable))'
               podExtensions:
                 description: |-
                   PodExtensions specify custom extensions for Mattermost pods.

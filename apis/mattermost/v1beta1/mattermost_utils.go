@@ -77,6 +77,19 @@ func (mm *Mattermost) SetDefaults() error {
 		return err
 	}
 
+	if err := validatePodDisruptionBudget(mm.Spec.PodDisruptionBudget); err != nil {
+		return err
+	}
+
+	return nil
+}
+
+// validatePodDisruptionBudget rejects specs that the policy/v1 API refuses, for
+// resources stored before the CRD validation rule existed.
+func validatePodDisruptionBudget(pdb *PodDisruptionBudget) error {
+	if pdb != nil && pdb.MinAvailable != nil && pdb.MaxUnavailable != nil {
+		return errors.New("podDisruptionBudget: minAvailable and maxUnavailable are mutually exclusive")
+	}
 	return nil
 }
 
