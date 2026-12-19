@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	v1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/util/intstr"
 )
 
 func TestMattermost_SetDefaults(t *testing.T) {
@@ -63,7 +64,34 @@ func TestMattermost_SetDefaults(t *testing.T) {
 			assert.NotNil(t, mm.Spec.FileStore.OperatorManaged)
 		})
 	})
-
+	t.Run("podDisruptionBudget bounds", func(t *testing.T) {
+		one := intstr.FromInt32(1)
+		quarter := intstr.FromString("25%")
+		for _, tc := range []struct {
+			name    string
+			pdb     *PodDisruptionBudget
+			wantErr bool
+		}{
+			{name: "unset"},
+			{name: "only minAvailable", pdb: &PodDisruptionBudget{MinAvailable: &one}},
+			{name: "only maxUnavailable", pdb: &PodDisruptionBudget{MaxUnavailable: &quarter}},
+			{name: "both set", pdb: &PodDisruptionBudget{MinAvailable: &one, MaxUnavailable: &quarter}, wantErr: true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				mm := &Mattermost{Spec: MattermostSpec{
+					Ingress:             &Ingress{Enabled: false},
+					PodDisruptionBudget: tc.pdb,
+				}}
+				err := mm.SetDefaults()
+				if tc.wantErr {
+					require.Error(t, err)
+					assert.Contains(t, err.Error(), "minAvailable and maxUnavailable are mutually exclusive")
+					return
+				}
+				require.NoError(t, err)
+			})
+		}
+	})
 }
 
 func TestValidateVolumes(t *testing.T) {

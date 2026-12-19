@@ -7,6 +7,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/intstr"
 )
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -112,6 +113,10 @@ type MattermostSpec struct {
 	// as well as resource constraints. These settings generally don't need to be changed.
 	// +optional
 	Scheduling Scheduling `json:"scheduling,omitempty"`
+	// PodDisruptionBudget defines configuration for the Mattermost PodDisruptionBudget.
+	// Created by default with minAvailable: 1 when replicas > 1.
+	// +optional
+	PodDisruptionBudget *PodDisruptionBudget `json:"podDisruptionBudget,omitempty"`
 	// Probes defines configuration of liveness and readiness probe for Mattermost pods.
 	// These settings generally don't need to be changed.
 	// +optional
@@ -238,6 +243,27 @@ type Scheduling struct {
 	// More info: https://kubernetes.io/docs/concepts/scheduling-eviction/taint-and-toleration/
 	// +optional
 	Tolerations []v1.Toleration `json:"tolerations,omitempty"`
+	// Defines topology spread constraints for the Mattermost app server pods.
+	// When unset and replicas > 1, defaults to soft (ScheduleAnyway) spreading across nodes.
+	// +optional
+	TopologySpreadConstraints []v1.TopologySpreadConstraint `json:"topologySpreadConstraints,omitempty"`
+}
+
+// PodDisruptionBudget defines configuration for the PodDisruptionBudget of Mattermost pods.
+type PodDisruptionBudget struct {
+	// Enabled controls whether a PodDisruptionBudget is created when replicas > 1.
+	// Defaults to true when replicas > 1.
+	// +optional
+	Enabled *bool `json:"enabled,omitempty"`
+	// MinAvailable specifies the minimum number or percentage of pods that must be available.
+	// Mutually exclusive with maxUnavailable.
+	// Defaults to 1 when neither minAvailable nor maxUnavailable is set.
+	// +optional
+	MinAvailable *intstr.IntOrString `json:"minAvailable,omitempty"`
+	// MaxUnavailable specifies the maximum number or percentage of pods that can be unavailable.
+	// Mutually exclusive with minAvailable.
+	// +optional
+	MaxUnavailable *intstr.IntOrString `json:"maxUnavailable,omitempty"`
 }
 
 // Probes defines configuration of liveness and readiness probe for Mattermost pods.

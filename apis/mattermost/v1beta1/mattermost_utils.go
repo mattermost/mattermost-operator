@@ -80,6 +80,19 @@ func (mm *Mattermost) SetDefaults() error {
 		return errors.New("jobServer.healthPort must be between 1 and 65535")
 	}
 
+	if err := validatePodDisruptionBudget(mm.Spec.PodDisruptionBudget); err != nil {
+		return err
+	}
+
+	return nil
+}
+
+// validatePodDisruptionBudget rejects specs that the policy/v1 API refuses. The
+// check runs here, not as a CRD CEL rule, because CEL rules need Kubernetes 1.23+.
+func validatePodDisruptionBudget(pdb *PodDisruptionBudget) error {
+	if pdb != nil && pdb.MinAvailable != nil && pdb.MaxUnavailable != nil {
+		return errors.New("podDisruptionBudget: minAvailable and maxUnavailable are mutually exclusive")
+	}
 	return nil
 }
 
