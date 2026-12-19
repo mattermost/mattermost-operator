@@ -50,6 +50,7 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `external` _[ExternalDatabase](#externaldatabase)_ | Defines the configuration of and external database. |  | Optional: \{\} <br /> |
 | `operatorManaged` _[OperatorManagedDatabase](#operatormanageddatabase)_ | Defines the configuration of database managed by Kubernetes operator. |  | Optional: \{\} <br /> |
+| `unmanaged` _boolean_ | Unmanaged disables all operator database configuration. The user is<br />responsible for supplying MM_SQLSETTINGS_* via spec.mattermostEnv.<br />When true, External and OperatorManaged are ignored. |  | Optional: \{\} <br /> |
 | `disableReadinessCheck` _boolean_ | DisableReadinessCheck instructs Operator to not add init container responsible for checking DB access.<br />Can be used to define custom init containers specified in `spec.PodExtensions.InitContainers`. |  | Optional: \{\} <br /> |
 | `readinessCheck` _[DatabaseReadinessCheck](#databasereadinesscheck)_ | ReadinessCheck configures *how* the readiness init container is built.<br />When nil (default), the Operator uses the legacy "external" mode<br />(postgres:13 / appropriate/curl images). Ignored when<br />DisableReadinessCheck is true. Currently only consulted for the<br />external-database path; operator-managed databases always use the<br />legacy probe. |  | Optional: \{\} <br /> |
 
@@ -120,7 +121,8 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `secret` _string_ | Secret contains data necessary to connect to the external database.<br />The Kubernetes Secret should contain:<br />  - Key: DB_CONNECTION_STRING \| Value: Full database connection string.<br />It can also contain optional fields, such as:<br />  - Key: MM_SQLSETTINGS_DATASOURCEREPLICAS \| Value: Connection string to read replicas of the database.<br />  - Key: DB_CONNECTION_CHECK_URL \| Value: The URL used for checking that the database is accessible.<br />    Omitting this value in the secret will cause Operator to skip adding init container for database check. |  |  |
+| `secret` _string_ | Secret contains data necessary to connect to the external database.<br />The Kubernetes Secret should contain:<br />  - Key: DB_CONNECTION_STRING (or the key configured via connectionStringKey) \| Value: Full database connection string.<br />It can also contain optional fields, such as:<br />  - Key: MM_SQLSETTINGS_DATASOURCEREPLICAS \| Value: Connection string to read replicas of the database.<br />  - Key: DB_CONNECTION_CHECK_URL \| Value: The URL used for checking that the database is accessible.<br />    Omitting this value in the secret will cause Operator to skip adding init container for database check. |  |  |
+| `connectionStringKey` _string_ | ConnectionStringKey overrides the Secret key used to resolve the database<br />connection string. Defaults to "DB_CONNECTION_STRING". Useful when the<br />referenced Secret is produced by another operator (e.g. cloudnative-pg<br />exposes the URI under the "uri" key). When set, the Operator will also<br />fall back to this key for MM_SQLSETTINGS_DATASOURCE when no<br />MM_SQLSETTINGS_DATASOURCE entry is present in the Secret. |  | MaxLength: 253 <br />MinLength: 1 <br />Pattern: `^[-._a-zA-Z0-9]+$` <br />Optional: \{\} <br /> |
 
 
 #### ExternalFileStore
@@ -324,6 +326,7 @@ _Appears in:_
 | `fileStore` _[FileStore](#filestore)_ |  |  |  |
 | `elasticSearch` _[ElasticSearch](#elasticsearch)_ |  |  |  |
 | `scheduling` _[Scheduling](#scheduling)_ | Scheduling defines the configuration related to scheduling of the Mattermost pods<br />as well as resource constraints. These settings generally don't need to be changed. |  | Optional: \{\} <br /> |
+| `podDisruptionBudget` _[PodDisruptionBudget](#poddisruptionbudget)_ | PodDisruptionBudget defines configuration for the Mattermost PodDisruptionBudget.<br />Created by default with minAvailable: 1 when replicas > 1. |  | Optional: \{\} <br /> |
 | `probes` _[Probes](#probes)_ | Probes defines configuration of liveness and readiness probe for Mattermost pods.<br />These settings generally don't need to be changed. |  | Optional: \{\} <br /> |
 | `podTemplate` _[PodTemplate](#podtemplate)_ | PodTemplate defines configuration for the template for Mattermost pods. |  | Optional: \{\} <br /> |
 | `deploymentTemplate` _[DeploymentTemplate](#deploymenttemplate)_ | DeploymentTemplate defines configuration for the template for Mattermost deployment. |  | Optional: \{\} <br /> |
@@ -411,6 +414,24 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `applied` _boolean_ |  |  |  |
 | `error` _string_ |  |  |  |
+
+
+#### PodDisruptionBudget
+
+
+
+PodDisruptionBudget defines configuration for the PodDisruptionBudget of Mattermost pods.
+
+
+
+_Appears in:_
+- [MattermostSpec](#mattermostspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `enabled` _boolean_ | Enabled controls whether a PodDisruptionBudget is created when replicas > 1.<br />Defaults to true when replicas > 1. |  | Optional: \{\} <br /> |
+| `minAvailable` _[IntOrString](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.33/#intorstring-intstr-util)_ | MinAvailable specifies the minimum number or percentage of pods that must be available.<br />Defaults to 1 when neither minAvailable nor maxUnavailable is set. |  | Optional: \{\} <br /> |
+| `maxUnavailable` _[IntOrString](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.33/#intorstring-intstr-util)_ | MaxUnavailable specifies the maximum number or percentage of pods that can be unavailable. |  | Optional: \{\} <br /> |
 
 
 #### PodExtensions
@@ -538,6 +559,7 @@ _Appears in:_
 | `nodeSelector` _object (keys:string, values:string)_ | NodeSelector is a selector which must be true for the pod to fit on a node.<br />Selector which must match a node's labels for the pod to be scheduled on that node.<br />More info: https://kubernetes.io/docs/concepts/configuration/assign-pod-node/ |  | Optional: \{\} <br /> |
 | `affinity` _[Affinity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.33/#affinity-v1-core)_ | If specified, affinity will define the pod's scheduling constraints |  | Optional: \{\} <br /> |
 | `tolerations` _[Toleration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.33/#toleration-v1-core) array_ | Defines tolerations for the Mattermost app server pods<br />More info: https://kubernetes.io/docs/concepts/scheduling-eviction/taint-and-toleration/ |  | Optional: \{\} <br /> |
+| `topologySpreadConstraints` _[TopologySpreadConstraint](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.33/#topologyspreadconstraint-v1-core) array_ | Defines topology spread constraints for the Mattermost app server pods.<br />When unset and replicas > 1, defaults to soft (ScheduleAnyway) spreading across nodes. |  | Optional: \{\} <br /> |
 
 
 #### UpdateJob
