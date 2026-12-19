@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/util/intstr"
 )
 
 // Going forward, when new logic is added for constructing a kubernetes resource
@@ -153,7 +154,7 @@ func TestGenerateService_V1Beta(t *testing.T) {
 			expectLabels(t, service, mattermost.Spec)
 			expectAnnotations(t, service, mattermost.Spec)
 
-			assert.True(t, service.Spec.PublishNotReadyAddresses)
+			assert.False(t, service.Spec.PublishNotReadyAddresses)
 		})
 	}
 }
@@ -382,6 +383,9 @@ func TestGenerateJobServerDeployment_V1Beta(t *testing.T) {
 	require.Len(t, jobServerdeployment.Spec.Template.Spec.Containers, 1)
 	assert.Nil(t, jobServerdeployment.Spec.Template.Spec.Containers[0].ReadinessProbe)
 	assert.Nil(t, jobServerdeployment.Spec.Template.Spec.Containers[0].LivenessProbe)
+	assert.Nil(t, jobServerdeployment.Spec.Template.Spec.Containers[0].StartupProbe)
+	require.NotNil(t, jobServerdeployment.Spec.Template.Spec.TerminationGracePeriodSeconds)
+	assert.Equal(t, int64(60), *jobServerdeployment.Spec.Template.Spec.TerminationGracePeriodSeconds)
 
 	mattermost.Spec.PodTemplate.Command = []string{"mattermost", "custom-command"}
 	jobServerdeployment = GenerateJobServerDeploymentV1Beta(mattermost, databaseConfig, fileStoreInfo, mattermost.Name, "", "service-account", "")
@@ -799,7 +803,8 @@ func TestGenerateDeployment_V1Beta(t *testing.T) {
 			},
 			want: &appsv1.Deployment{},
 			requiredEnvVals: map[string]string{
-				"MM_JOBSETTINGS_RUNJOBS": "false",
+				"MM_JOBSETTINGS_RUNJOBS":      "false",
+				"MM_JOBSETTINGS_RUNSCHEDULER": "false",
 			},
 		},
 		{
@@ -1429,4 +1434,104 @@ func TestGenerateALBIngress_V1Beta_SnippetAnnotationsFiltered(t *testing.T) {
 	assert.Equal(t, "500M", ingress.Annotations["nginx.ingress.kubernetes.io/proxy-body-size"])
 	assert.NotContains(t, ingress.Annotations, "nginx.ingress.kubernetes.io/configuration-snippet")
 	assert.NotContains(t, ingress.Annotations, "nginx.ingress.kubernetes.io/server-snippet")
+}
+
+func TestGenerateDeployment_V1Beta_SplitProbesAndGracefulShutdown(t *testing.T) {
+	grace75 := int64(75)
+	db := &ExternalDBConfig{}
+	fs := &OperatorManagedMinioConfig{}
+
+	t.Run("split probes and explicit terminationGracePeriodSeconds", func(t *testing.T) {
+		mm := &mmv1beta.Mattermost{
+			ObjectMeta: metav1.ObjectMeta{Name: "test-mm", Namespace: "default"},
+			Spec: mmv1beta.MattermostSpec{
+				Probes: mmv1beta.Probes{
+					UseSplitProbes: true,
+				},
+				PodTemplate: &mmv1beta.PodTemplate{
+					TerminationGracePeriodSeconds: &grace75,
+				},
+			},
+		}
+
+		dep := GenerateDeploymentV1Beta(mm, db, fs, mm.Name, "mm.example.com", "sa", "mattermost/mattermost-enterprise-edition:11.9.0")
+		require.NotNil(t, dep)
+		require.NotNil(t, dep.Spec.Template.Spec.TerminationGracePeriodSeconds)
+		assert.Equal(t, int64(75), *dep.Spec.Template.Spec.TerminationGracePeriodSeconds)
+
+		c := dep.Spec.Template.Spec.Containers[0]
+		require.NotNil(t, c.LivenessProbe)
+		require.NotNil(t, c.ReadinessProbe)
+		require.NotNil(t, c.StartupProbe)
+		assert.Equal(t, "/livez", c.LivenessProbe.HTTPGet.Path)
+		assert.Equal(t, intstr.FromInt(8088), c.LivenessProbe.HTTPGet.Port)
+		assert.Equal(t, "/readyz", c.ReadinessProbe.HTTPGet.Path)
+		assert.Equal(t, intstr.FromInt(8088), c.ReadinessProbe.HTTPGet.Port)
+		assert.Equal(t, "/startupz", c.StartupProbe.HTTPGet.Path)
+		assert.Equal(t, intstr.FromInt(8088), c.StartupProbe.HTTPGet.Port)
+		assert.Contains(t, c.Ports, corev1.ContainerPort{Name: "probe", ContainerPort: 8088})
+		assert.Contains(t, c.Env, corev1.EnvVar{Name: "MM_SERVICESETTINGS_PROBELISTENADDRESS", Value: ":8088"})
+
+		svc := GenerateServiceV1Beta(mm)
+		require.NotNil(t, svc)
+		for _, p := range svc.Spec.Ports {
+			assert.NotEqual(t, int32(8088), p.Port, "probe port must not be exposed on Service")
+			assert.NotEqual(t, "probe", p.Name, "probe port must not be exposed on Service")
+		}
+	})
+
+	t.Run("terminationGracePeriodSeconds derived from drain env vars", func(t *testing.T) {
+		mm := &mmv1beta.Mattermost{
+			ObjectMeta: metav1.ObjectMeta{Name: "test-mm", Namespace: "default"},
+			Spec: mmv1beta.MattermostSpec{
+				MattermostEnv: []corev1.EnvVar{
+					{Name: "MM_SERVICESETTINGS_SHUTDOWNDELAYSECONDS", Value: "5"},
+					{Name: "MM_SERVICESETTINGS_WEBSOCKETDRAINSECONDS", Value: "30"},
+					{Name: "MM_SERVICESETTINGS_SHUTDOWNTIMEOUTSECONDS", Value: "15"},
+				},
+			},
+		}
+
+		dep := GenerateDeploymentV1Beta(mm, db, fs, mm.Name, "mm.example.com", "sa", "mattermost/mattermost-enterprise-edition:11.9.0")
+		require.NotNil(t, dep)
+		require.NotNil(t, dep.Spec.Template.Spec.TerminationGracePeriodSeconds)
+		assert.Equal(t, int64(80), *dep.Spec.Template.Spec.TerminationGracePeriodSeconds)
+
+		c := dep.Spec.Template.Spec.Containers[0]
+		assert.Equal(t, "/api/v4/system/ping", c.LivenessProbe.HTTPGet.Path)
+		assert.Equal(t, "/api/v4/system/ping", c.ReadinessProbe.HTTPGet.Path)
+		assert.Nil(t, c.StartupProbe)
+	})
+
+	t.Run("terminationGracePeriodSeconds defaults to 60s when shutdown env vars are unset", func(t *testing.T) {
+		mm := &mmv1beta.Mattermost{
+			ObjectMeta: metav1.ObjectMeta{Name: "test-mm", Namespace: "default"},
+			Spec:       mmv1beta.MattermostSpec{},
+		}
+
+		dep := GenerateDeploymentV1Beta(mm, db, fs, mm.Name, "mm.example.com", "sa", "mattermost/mattermost-enterprise-edition:11.9.0")
+		require.NotNil(t, dep)
+		require.NotNil(t, dep.Spec.Template.Spec.TerminationGracePeriodSeconds)
+		assert.Equal(t, int64(60), *dep.Spec.Template.Spec.TerminationGracePeriodSeconds)
+	})
+
+	t.Run("split probe listener stays on probePort when mattermostEnv overrides it", func(t *testing.T) {
+		mm := &mmv1beta.Mattermost{
+			ObjectMeta: metav1.ObjectMeta{Name: "test-mm", Namespace: "default"},
+			Spec: mmv1beta.MattermostSpec{
+				Probes: mmv1beta.Probes{UseSplitProbes: true, ProbePort: 9090},
+				MattermostEnv: []corev1.EnvVar{
+					{Name: "MM_SERVICESETTINGS_PROBELISTENADDRESS", Value: ":8088"},
+				},
+			},
+		}
+
+		dep := GenerateDeploymentV1Beta(mm, db, fs, mm.Name, "mm.example.com", "sa", "mattermost/mattermost-enterprise-edition:11.9.0")
+		require.NotNil(t, dep)
+		c := dep.Spec.Template.Spec.Containers[0]
+		assert.Equal(t, intstr.FromInt(9090), c.LivenessProbe.HTTPGet.Port)
+		assert.Equal(t, intstr.FromInt(9090), c.ReadinessProbe.HTTPGet.Port)
+		assert.Equal(t, intstr.FromInt(9090), c.StartupProbe.HTTPGet.Port)
+		assert.Contains(t, c.Env, corev1.EnvVar{Name: "MM_SERVICESETTINGS_PROBELISTENADDRESS", Value: ":9090"})
+	})
 }

@@ -240,7 +240,7 @@ type Scheduling struct {
 	Tolerations []v1.Toleration `json:"tolerations,omitempty"`
 }
 
-// Probes defines configuration of liveness and readiness probe for Mattermost pods.
+// Probes defines configuration of liveness, readiness, and startup probes for Mattermost pods.
 type Probes struct {
 	// Defines the probe to check if the application is up and running.
 	// +optional
@@ -248,6 +248,24 @@ type Probes struct {
 	// Defines the probe to check if the application is ready to accept traffic.
 	// +optional
 	ReadinessProbe v1.Probe `json:"readinessProbe,omitempty"`
+	// Defines the probe to check if the application has finished starting up.
+	// When unset and useSplitProbes is true, defaults to HTTP GET /startupz on probePort (default 8088).
+	// +optional
+	StartupProbe v1.Probe `json:"startupProbe,omitempty"`
+	// UseSplitProbes switches the default probe endpoints from /api/v4/system/ping on port 8065
+	// to the split Kubernetes probe endpoints (/livez, /readyz, /startupz) on the dedicated probe
+	// port (default 8088, configuring MM_SERVICESETTINGS_PROBELISTENADDRESS without exposing the
+	// probe port on the Service or Ingress).
+	// Defaults to false for backwards compatibility with older Mattermost server images.
+	// +optional
+	UseSplitProbes bool `json:"useSplitProbes,omitempty"`
+	// ProbePort defines the dedicated container port used for split probes (/livez, /readyz, /startupz)
+	// and MM_SERVICESETTINGS_PROBELISTENADDRESS when useSplitProbes is true. Defaults to 8088.
+	// This port is never exposed on the Service or Ingress.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=65535
+	// +optional
+	ProbePort int32 `json:"probePort,omitempty"`
 }
 
 // PodTemplate defines configuration for the template for Mattermost pods.
@@ -270,6 +288,17 @@ type PodTemplate struct {
 	// Overrides what is set in ResourceLabels, does not override default labels (app and cluster labels).
 	// +optional
 	ExtraLabels map[string]string `json:"extraLabels,omitempty"`
+	// Defines the duration in seconds the pod needs to terminate gracefully.
+	// Should be greater than or equal to the sum of server shutdown delay, WebSocket drain,
+	// and HTTP shutdown timeout plus a safety margin. When unset, derived from the effective
+	// shutdown settings (defaulting to 5s delay + 10s drain + 10s timeout) plus a 30s buffer,
+	// with a minimum of 60s (60s by default). Note: if MM_SERVICESETTINGS_SHUTDOWN* or
+	// MM_SERVICESETTINGS_WEBSOCKETDRAINSECONDS are supplied via valueFrom (e.g. a Secret or
+	// ConfigMap), the operator cannot inspect their values and falls back to the 60s default;
+	// set podTemplate.terminationGracePeriodSeconds explicitly in that case.
+	// +kubebuilder:validation:Minimum=0
+	// +optional
+	TerminationGracePeriodSeconds *int64 `json:"terminationGracePeriodSeconds,omitempty"`
 }
 
 // DeploymentTemplate defines configuration for the template for Mattermost deployment.

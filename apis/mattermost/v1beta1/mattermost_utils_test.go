@@ -352,3 +352,114 @@ func TestMattermost_GetIngressHostNames(t *testing.T) {
 		})
 	}
 }
+
+func TestMattermost_SetDefaults_Validation(t *testing.T) {
+	neg1 := int64(-1)
+	zero := int64(0)
+
+	for _, tc := range []struct {
+		name    string
+		spec    MattermostSpec
+		wantErr string
+	}{
+		{
+			name: "negative terminationGracePeriodSeconds rejected",
+			spec: MattermostSpec{
+				Ingress: &Ingress{Enabled: false},
+				PodTemplate: &PodTemplate{
+					TerminationGracePeriodSeconds: &neg1,
+				},
+			},
+			wantErr: "podTemplate.terminationGracePeriodSeconds must be greater than or equal to 0",
+		},
+		{
+			name: "zero terminationGracePeriodSeconds allowed",
+			spec: MattermostSpec{
+				Ingress: &Ingress{Enabled: false},
+				PodTemplate: &PodTemplate{
+					TerminationGracePeriodSeconds: &zero,
+				},
+			},
+		},
+		{
+			name: "negative startupProbe initialDelaySeconds rejected",
+			spec: MattermostSpec{
+				Ingress: &Ingress{Enabled: false},
+				Probes: Probes{
+					StartupProbe: v1.Probe{InitialDelaySeconds: -5},
+				},
+			},
+			wantErr: "probes.startupProbe.initialDelaySeconds must be greater than or equal to 0",
+		},
+		{
+			name: "negative livenessProbe periodSeconds rejected",
+			spec: MattermostSpec{
+				Ingress: &Ingress{Enabled: false},
+				Probes: Probes{
+					LivenessProbe: v1.Probe{PeriodSeconds: -1},
+				},
+			},
+			wantErr: "probes.livenessProbe.periodSeconds must be greater than or equal to 0",
+		},
+		{
+			name: "out-of-range probePort rejected",
+			spec: MattermostSpec{
+				Ingress: &Ingress{Enabled: false},
+				Probes: Probes{
+					ProbePort: 70000,
+				},
+			},
+			wantErr: "probes.probePort must be between 1 and 65535",
+		},
+		{
+			name: "readinessProbe terminationGracePeriodSeconds rejected",
+			spec: MattermostSpec{
+				Ingress: &Ingress{Enabled: false},
+				Probes: Probes{
+					ReadinessProbe: v1.Probe{TerminationGracePeriodSeconds: &zero},
+				},
+			},
+			wantErr: "probes.readinessProbe.terminationGracePeriodSeconds must not be set",
+		},
+		{
+			name: "zero livenessProbe terminationGracePeriodSeconds rejected",
+			spec: MattermostSpec{
+				Ingress: &Ingress{Enabled: false},
+				Probes: Probes{
+					LivenessProbe: v1.Probe{TerminationGracePeriodSeconds: &zero},
+				},
+			},
+			wantErr: "probes.livenessProbe.terminationGracePeriodSeconds must be greater than 0",
+		},
+		{
+			name: "negative startupProbe terminationGracePeriodSeconds rejected",
+			spec: MattermostSpec{
+				Ingress: &Ingress{Enabled: false},
+				Probes: Probes{
+					StartupProbe: v1.Probe{TerminationGracePeriodSeconds: &neg1},
+				},
+			},
+			wantErr: "probes.startupProbe.terminationGracePeriodSeconds must be greater than 0",
+		},
+		{
+			name: "negative readinessProbe timeoutSeconds rejected",
+			spec: MattermostSpec{
+				Ingress: &Ingress{Enabled: false},
+				Probes: Probes{
+					ReadinessProbe: v1.Probe{TimeoutSeconds: -2},
+				},
+			},
+			wantErr: "probes.readinessProbe.timeoutSeconds must be greater than or equal to 0",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mm := &Mattermost{Spec: tc.spec}
+			err := mm.SetDefaults()
+			if tc.wantErr != "" {
+				require.EqualError(t, err, tc.wantErr)
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
+}

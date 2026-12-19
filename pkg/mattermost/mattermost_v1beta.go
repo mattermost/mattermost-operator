@@ -312,6 +312,12 @@ func GenerateDeploymentV1Beta(mattermost *mmv1beta.Mattermost, db DatabaseConfig
 			Name:          "metrics",
 		},
 	}
+	if mattermost.Spec.Probes.UseSplitProbes {
+		containerPorts = append(containerPorts, corev1.ContainerPort{
+			ContainerPort: resolveProbePort(mattermost.Spec.Probes),
+			Name:          "probe",
+		})
+	}
 
 	// Extensions
 	if mattermost.Spec.PodExtensions.InitContainers != nil {
@@ -352,10 +358,16 @@ func GenerateDeploymentV1Beta(mattermost *mmv1beta.Mattermost, db DatabaseConfig
 
 	// Apply optional job server settings
 	if mattermost.Spec.JobServer != nil && mattermost.Spec.JobServer.DedicatedJobServer {
-		envVarGeneral = append(envVarGeneral, corev1.EnvVar{
-			Name:  "MM_JOBSETTINGS_RUNJOBS",
-			Value: "false",
-		})
+		envVarGeneral = append(envVarGeneral,
+			corev1.EnvVar{
+				Name:  "MM_JOBSETTINGS_RUNJOBS",
+				Value: "false",
+			},
+			corev1.EnvVar{
+				Name:  "MM_JOBSETTINGS_RUNSCHEDULER",
+				Value: "false",
+			},
+		)
 	}
 
 	// Prepare annotations
@@ -388,10 +400,21 @@ func GenerateDeploymentV1Beta(mattermost *mmv1beta.Mattermost, db DatabaseConfig
 	// Merge our custom env vars in.
 	envVars = mergeEnvVars(envVars, mattermost.Spec.MattermostEnv)
 
+	// Split probes listen on spec.probes.probePort. Apply that address after the
+	// user env merge so MM_SERVICESETTINGS_PROBELISTENADDRESS cannot point the
+	// process at a different port than the probes.
+	if mattermost.Spec.Probes.UseSplitProbes {
+		envVars = mergeEnvVars(envVars, []corev1.EnvVar{{
+			Name:  "MM_SERVICESETTINGS_PROBELISTENADDRESS",
+			Value: fmt.Sprintf(":%d", resolveProbePort(mattermost.Spec.Probes)),
+		}})
+	}
+
 	maxUnavailable := intstr.FromInt(defaultMaxUnavailable)
 	maxSurge := intstr.FromInt(defaultMaxSurge)
 
-	liveness, readiness := setProbes(mattermost.Spec.Probes.LivenessProbe, mattermost.Spec.Probes.ReadinessProbe)
+	liveness, readiness, startup := setProbesV1Beta(mattermost.Spec.Probes)
+	terminationGracePeriodSeconds := determineTerminationGracePeriodSeconds(mattermost.Spec.PodTemplate, envVars)
 
 	var containerSecurityContext *corev1.SecurityContext
 	var podSecurityContext *corev1.PodSecurityContext
@@ -443,6 +466,7 @@ func GenerateDeploymentV1Beta(mattermost *mmv1beta.Mattermost, db DatabaseConfig
 			Ports:                    containerPorts,
 			ReadinessProbe:           readiness,
 			LivenessProbe:            liveness,
+			StartupProbe:             startup,
 			VolumeMounts:             volumeMounts,
 			Resources:                mattermost.Spec.Scheduling.Resources,
 			SecurityContext:          containerSecurityContext,
@@ -474,17 +498,18 @@ func GenerateDeploymentV1Beta(mattermost *mmv1beta.Mattermost, db DatabaseConfig
 					Annotations: podAnnotations,
 				},
 				Spec: corev1.PodSpec{
-					ServiceAccountName: serviceAccountName,
-					InitContainers:     initContainers,
-					Containers:         containers,
-					ImagePullSecrets:   mattermost.Spec.ImagePullSecrets,
-					Volumes:            volumes,
-					DNSConfig:          mattermost.Spec.DNSConfig,
-					DNSPolicy:          mattermost.Spec.DNSPolicy,
-					Affinity:           mattermost.Spec.Scheduling.Affinity,
-					NodeSelector:       mattermost.Spec.Scheduling.NodeSelector,
-					Tolerations:        mattermost.Spec.Scheduling.Tolerations,
-					SecurityContext:    podSecurityContext,
+					ServiceAccountName:            serviceAccountName,
+					InitContainers:                initContainers,
+					Containers:                    containers,
+					ImagePullSecrets:              mattermost.Spec.ImagePullSecrets,
+					Volumes:                       volumes,
+					DNSConfig:                     mattermost.Spec.DNSConfig,
+					DNSPolicy:                     mattermost.Spec.DNSPolicy,
+					Affinity:                      mattermost.Spec.Scheduling.Affinity,
+					NodeSelector:                  mattermost.Spec.Scheduling.NodeSelector,
+					Tolerations:                   mattermost.Spec.Scheduling.Tolerations,
+					SecurityContext:               podSecurityContext,
+					TerminationGracePeriodSeconds: terminationGracePeriodSeconds,
 				},
 			},
 		},
@@ -518,6 +543,7 @@ func GenerateJobServerDeploymentV1Beta(mattermost *mmv1beta.Mattermost, db Datab
 	mattermostContainer.Ports = nil
 	mattermostContainer.LivenessProbe = nil
 	mattermostContainer.ReadinessProbe = nil
+	mattermostContainer.StartupProbe = nil
 
 	deployment.Spec.Template.Spec.Containers = []corev1.Container{mattermostContainer}
 
@@ -609,7 +635,7 @@ func newServiceV1Beta(mattermost *mmv1beta.Mattermost, annotations map[string]st
 		},
 		Spec: corev1.ServiceSpec{
 			Selector:                 mmv1beta.MattermostSelectorLabels(mattermost.Name),
-			PublishNotReadyAddresses: true,
+			PublishNotReadyAddresses: false,
 		},
 	}
 }

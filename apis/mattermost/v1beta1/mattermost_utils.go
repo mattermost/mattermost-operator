@@ -76,7 +76,68 @@ func (mm *Mattermost) SetDefaults() error {
 	if err := validateVolumes(mm.Spec.Volumes); err != nil {
 		return err
 	}
+	if err := validatePodTemplate(mm.Spec.PodTemplate); err != nil {
+		return err
+	}
+	if err := validateProbes(mm.Spec.Probes); err != nil {
+		return err
+	}
 
+	return nil
+}
+
+func validatePodTemplate(podTemplate *PodTemplate) error {
+	if podTemplate == nil {
+		return nil
+	}
+	if podTemplate.TerminationGracePeriodSeconds != nil && *podTemplate.TerminationGracePeriodSeconds < 0 {
+		return errors.New("podTemplate.terminationGracePeriodSeconds must be greater than or equal to 0")
+	}
+	return nil
+}
+
+func validateProbes(probes Probes) error {
+	if probes.ProbePort < 0 || probes.ProbePort > 65535 {
+		return errors.New("probes.probePort must be between 1 and 65535")
+	}
+	for _, entry := range []struct {
+		name  string
+		probe corev1.Probe
+	}{
+		{name: "livenessProbe", probe: probes.LivenessProbe},
+		{name: "readinessProbe", probe: probes.ReadinessProbe},
+		{name: "startupProbe", probe: probes.StartupProbe},
+	} {
+		if entry.probe.InitialDelaySeconds < 0 {
+			return fmt.Errorf("probes.%s.initialDelaySeconds must be greater than or equal to 0", entry.name)
+		}
+		if entry.probe.PeriodSeconds < 0 {
+			return fmt.Errorf("probes.%s.periodSeconds must be greater than or equal to 0", entry.name)
+		}
+		if entry.probe.TimeoutSeconds < 0 {
+			return fmt.Errorf("probes.%s.timeoutSeconds must be greater than or equal to 0", entry.name)
+		}
+		if entry.probe.SuccessThreshold < 0 {
+			return fmt.Errorf("probes.%s.successThreshold must be greater than or equal to 0", entry.name)
+		}
+		if entry.probe.FailureThreshold < 0 {
+			return fmt.Errorf("probes.%s.failureThreshold must be greater than or equal to 0", entry.name)
+		}
+	}
+	if probes.ReadinessProbe.TerminationGracePeriodSeconds != nil {
+		return errors.New("probes.readinessProbe.terminationGracePeriodSeconds must not be set")
+	}
+	for _, entry := range []struct {
+		name  string
+		probe corev1.Probe
+	}{
+		{name: "livenessProbe", probe: probes.LivenessProbe},
+		{name: "startupProbe", probe: probes.StartupProbe},
+	} {
+		if entry.probe.TerminationGracePeriodSeconds != nil && *entry.probe.TerminationGracePeriodSeconds <= 0 {
+			return fmt.Errorf("probes.%s.terminationGracePeriodSeconds must be greater than 0", entry.name)
+		}
+	}
 	return nil
 }
 

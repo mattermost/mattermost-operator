@@ -3,8 +3,8 @@ package mattermost
 import (
 	"testing"
 
+	mmv1beta "github.com/mattermost/mattermost-operator/apis/mattermost/v1beta1"
 	"github.com/stretchr/testify/assert"
-
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
@@ -319,6 +319,361 @@ func TestSetProbes(t *testing.T) {
 			liveness, readiness := setProbes(tt.customLiveness, tt.customReadiness)
 			require.Equal(t, tt.wantLiveness, liveness)
 			require.Equal(t, tt.wantReadiness, readiness)
+		})
+	}
+}
+
+func TestSetProbesV1Beta(t *testing.T) {
+	probeGrace := int64(45)
+	tests := []struct {
+		name          string
+		probes        mmv1beta.Probes
+		wantLiveness  *corev1.Probe
+		wantReadiness *corev1.Probe
+		wantStartup   *corev1.Probe
+	}{
+		{
+			name:   "legacy default preserves /api/v4/system/ping and nil startup probe",
+			probes: mmv1beta.Probes{},
+			wantLiveness: &corev1.Probe{
+				ProbeHandler: corev1.ProbeHandler{
+					HTTPGet: &corev1.HTTPGetAction{
+						Path: "/api/v4/system/ping",
+						Port: intstr.FromInt(8065),
+					},
+				},
+				InitialDelaySeconds: 10,
+				PeriodSeconds:       10,
+				FailureThreshold:    3,
+			},
+			wantReadiness: &corev1.Probe{
+				ProbeHandler: corev1.ProbeHandler{
+					HTTPGet: &corev1.HTTPGetAction{
+						Path: "/api/v4/system/ping",
+						Port: intstr.FromInt(8065),
+					},
+				},
+				InitialDelaySeconds: 10,
+				PeriodSeconds:       5,
+				FailureThreshold:    6,
+			},
+			wantStartup: nil,
+		},
+		{
+			name: "split probes use /livez, /readyz, and /startupz on dedicated probe port 8088",
+			probes: mmv1beta.Probes{
+				UseSplitProbes: true,
+			},
+			wantLiveness: &corev1.Probe{
+				ProbeHandler: corev1.ProbeHandler{
+					HTTPGet: &corev1.HTTPGetAction{
+						Path: "/livez",
+						Port: intstr.FromInt(8088),
+					},
+				},
+				InitialDelaySeconds: 10,
+				PeriodSeconds:       10,
+				TimeoutSeconds:      3,
+				FailureThreshold:    3,
+			},
+			wantReadiness: &corev1.Probe{
+				ProbeHandler: corev1.ProbeHandler{
+					HTTPGet: &corev1.HTTPGetAction{
+						Path: "/readyz",
+						Port: intstr.FromInt(8088),
+					},
+				},
+				InitialDelaySeconds: 10,
+				PeriodSeconds:       5,
+				TimeoutSeconds:      3,
+				FailureThreshold:    2,
+			},
+			wantStartup: &corev1.Probe{
+				ProbeHandler: corev1.ProbeHandler{
+					HTTPGet: &corev1.HTTPGetAction{
+						Path: "/startupz",
+						Port: intstr.FromInt(8088),
+					},
+				},
+				InitialDelaySeconds: 10,
+				PeriodSeconds:       10,
+				TimeoutSeconds:      3,
+				FailureThreshold:    30,
+			},
+		},
+		{
+			name: "split probes respect custom probePort and overrides",
+			probes: mmv1beta.Probes{
+				UseSplitProbes: true,
+				ProbePort:      9090,
+				StartupProbe: corev1.Probe{
+					FailureThreshold: 60,
+					PeriodSeconds:    5,
+				},
+			},
+			wantLiveness: &corev1.Probe{
+				ProbeHandler: corev1.ProbeHandler{
+					HTTPGet: &corev1.HTTPGetAction{
+						Path: "/livez",
+						Port: intstr.FromInt(9090),
+					},
+				},
+				InitialDelaySeconds: 10,
+				PeriodSeconds:       10,
+				TimeoutSeconds:      3,
+				FailureThreshold:    3,
+			},
+			wantReadiness: &corev1.Probe{
+				ProbeHandler: corev1.ProbeHandler{
+					HTTPGet: &corev1.HTTPGetAction{
+						Path: "/readyz",
+						Port: intstr.FromInt(9090),
+					},
+				},
+				InitialDelaySeconds: 10,
+				PeriodSeconds:       5,
+				TimeoutSeconds:      3,
+				FailureThreshold:    2,
+			},
+			wantStartup: &corev1.Probe{
+				ProbeHandler: corev1.ProbeHandler{
+					HTTPGet: &corev1.HTTPGetAction{
+						Path: "/startupz",
+						Port: intstr.FromInt(9090),
+					},
+				},
+				InitialDelaySeconds: 10,
+				PeriodSeconds:       5,
+				TimeoutSeconds:      3,
+				FailureThreshold:    60,
+			},
+		},
+		{
+			name: "custom startup probe without split probes",
+			probes: mmv1beta.Probes{
+				StartupProbe: corev1.Probe{
+					FailureThreshold: 20,
+				},
+			},
+			wantLiveness: &corev1.Probe{
+				ProbeHandler: corev1.ProbeHandler{
+					HTTPGet: &corev1.HTTPGetAction{
+						Path: "/api/v4/system/ping",
+						Port: intstr.FromInt(8065),
+					},
+				},
+				InitialDelaySeconds: 10,
+				PeriodSeconds:       10,
+				FailureThreshold:    3,
+			},
+			wantReadiness: &corev1.Probe{
+				ProbeHandler: corev1.ProbeHandler{
+					HTTPGet: &corev1.HTTPGetAction{
+						Path: "/api/v4/system/ping",
+						Port: intstr.FromInt(8065),
+					},
+				},
+				InitialDelaySeconds: 10,
+				PeriodSeconds:       5,
+				FailureThreshold:    6,
+			},
+			wantStartup: &corev1.Probe{
+				ProbeHandler: corev1.ProbeHandler{
+					HTTPGet: &corev1.HTTPGetAction{
+						Path: "/api/v4/system/ping",
+						Port: intstr.FromInt(8065),
+					},
+				},
+				InitialDelaySeconds: 10,
+				PeriodSeconds:       10,
+				FailureThreshold:    20,
+			},
+		},
+		{
+			name: "startup probe terminationGracePeriodSeconds alone enables and copies the probe",
+			probes: mmv1beta.Probes{
+				StartupProbe: corev1.Probe{
+					TerminationGracePeriodSeconds: &probeGrace,
+				},
+				LivenessProbe: corev1.Probe{
+					TerminationGracePeriodSeconds: &probeGrace,
+				},
+			},
+			wantLiveness: &corev1.Probe{
+				ProbeHandler: corev1.ProbeHandler{
+					HTTPGet: &corev1.HTTPGetAction{
+						Path: "/api/v4/system/ping",
+						Port: intstr.FromInt(8065),
+					},
+				},
+				InitialDelaySeconds:           10,
+				PeriodSeconds:                 10,
+				FailureThreshold:              3,
+				TerminationGracePeriodSeconds: &probeGrace,
+			},
+			wantReadiness: &corev1.Probe{
+				ProbeHandler: corev1.ProbeHandler{
+					HTTPGet: &corev1.HTTPGetAction{
+						Path: "/api/v4/system/ping",
+						Port: intstr.FromInt(8065),
+					},
+				},
+				InitialDelaySeconds: 10,
+				PeriodSeconds:       5,
+				FailureThreshold:    6,
+			},
+			wantStartup: &corev1.Probe{
+				ProbeHandler: corev1.ProbeHandler{
+					HTTPGet: &corev1.HTTPGetAction{
+						Path: "/api/v4/system/ping",
+						Port: intstr.FromInt(8065),
+					},
+				},
+				InitialDelaySeconds:           10,
+				PeriodSeconds:                 10,
+				FailureThreshold:              30,
+				TerminationGracePeriodSeconds: &probeGrace,
+			},
+		},
+		{
+			name: "readiness probe terminationGracePeriodSeconds is not copied",
+			probes: mmv1beta.Probes{
+				ReadinessProbe: corev1.Probe{
+					TerminationGracePeriodSeconds: &probeGrace,
+				},
+			},
+			wantLiveness: &corev1.Probe{
+				ProbeHandler: corev1.ProbeHandler{
+					HTTPGet: &corev1.HTTPGetAction{
+						Path: "/api/v4/system/ping",
+						Port: intstr.FromInt(8065),
+					},
+				},
+				InitialDelaySeconds: 10,
+				PeriodSeconds:       10,
+				FailureThreshold:    3,
+			},
+			wantReadiness: &corev1.Probe{
+				ProbeHandler: corev1.ProbeHandler{
+					HTTPGet: &corev1.HTTPGetAction{
+						Path: "/api/v4/system/ping",
+						Port: intstr.FromInt(8065),
+					},
+				},
+				InitialDelaySeconds: 10,
+				PeriodSeconds:       5,
+				FailureThreshold:    6,
+			},
+			wantStartup: nil,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			liveness, readiness, startup := setProbesV1Beta(tt.probes)
+			require.Equal(t, tt.wantLiveness, liveness)
+			require.Equal(t, tt.wantReadiness, readiness)
+			require.Equal(t, tt.wantStartup, startup)
+		})
+	}
+}
+
+func TestDetermineTerminationGracePeriodSeconds(t *testing.T) {
+	int64Ptr := func(v int64) *int64 { return &v }
+
+	tests := []struct {
+		name        string
+		podTemplate *mmv1beta.PodTemplate
+		envVars     []corev1.EnvVar
+		want        *int64
+	}{
+		{
+			name: "unset uses server defaults (5s delay + 10s drain + 10s timeout + 30s buffer = 55s, floored to 60s)",
+			want: int64Ptr(60),
+		},
+		{
+			name: "explicit podTemplate value wins over env vars",
+			podTemplate: &mmv1beta.PodTemplate{
+				TerminationGracePeriodSeconds: int64Ptr(90),
+			},
+			envVars: []corev1.EnvVar{
+				{Name: "MM_SERVICESETTINGS_SHUTDOWNDELAYSECONDS", Value: "5"},
+				{Name: "MM_SERVICESETTINGS_WEBSOCKETDRAINSECONDS", Value: "30"},
+				{Name: "MM_SERVICESETTINGS_SHUTDOWNTIMEOUTSECONDS", Value: "15"},
+			},
+			want: int64Ptr(90),
+		},
+		{
+			name: "explicit podTemplate value below 60s is respected",
+			podTemplate: &mmv1beta.PodTemplate{
+				TerminationGracePeriodSeconds: int64Ptr(45),
+			},
+			want: int64Ptr(45),
+		},
+		{
+			name: "partial env var override keeps server defaults for unset vars",
+			envVars: []corev1.EnvVar{
+				{Name: "MM_SERVICESETTINGS_WEBSOCKETDRAINSECONDS", Value: "30"},
+			},
+			want: int64Ptr(75),
+		},
+		{
+			name: "computed from shutdown drain env vars with 30s safety buffer",
+			envVars: []corev1.EnvVar{
+				{Name: "MM_SERVICESETTINGS_SHUTDOWNDELAYSECONDS", Value: "5"},
+				{Name: "MM_SERVICESETTINGS_WEBSOCKETDRAINSECONDS", Value: "30"},
+				{Name: "MM_SERVICESETTINGS_SHUTDOWNTIMEOUTSECONDS", Value: "15"},
+			},
+			want: int64Ptr(80),
+		},
+		{
+			name: "small shutdown drain env vars enforce minimum 60s grace period",
+			envVars: []corev1.EnvVar{
+				{Name: "MM_SERVICESETTINGS_SHUTDOWNDELAYSECONDS", Value: "1"},
+				{Name: "MM_SERVICESETTINGS_WEBSOCKETDRAINSECONDS", Value: "1"},
+				{Name: "MM_SERVICESETTINGS_SHUTDOWNTIMEOUTSECONDS", Value: "1"},
+			},
+			want: int64Ptr(60),
+		},
+		{
+			name: "zero shutdown timeout falls back to 10s server default",
+			envVars: []corev1.EnvVar{
+				{Name: "MM_SERVICESETTINGS_SHUTDOWNDELAYSECONDS", Value: "5"},
+				{Name: "MM_SERVICESETTINGS_WEBSOCKETDRAINSECONDS", Value: "30"},
+				{Name: "MM_SERVICESETTINGS_SHUTDOWNTIMEOUTSECONDS", Value: "0"},
+			},
+			want: int64Ptr(75),
+		},
+		{
+			name: "invalid and negative env values are ignored in favor of server defaults",
+			envVars: []corev1.EnvVar{
+				{Name: "MM_SERVICESETTINGS_SHUTDOWNDELAYSECONDS", Value: "not-a-number"},
+				{Name: "MM_SERVICESETTINGS_WEBSOCKETDRAINSECONDS", Value: "-10"},
+				{Name: "MM_SERVICESETTINGS_SHUTDOWNTIMEOUTSECONDS", Value: ""},
+			},
+			want: int64Ptr(60),
+		},
+		{
+			name: "valueFrom env vars have empty Value and fall back to 60s default",
+			envVars: []corev1.EnvVar{
+				{
+					Name: "MM_SERVICESETTINGS_WEBSOCKETDRAINSECONDS",
+					ValueFrom: &corev1.EnvVarSource{
+						SecretKeyRef: &corev1.SecretKeySelector{
+							LocalObjectReference: corev1.LocalObjectReference{Name: "shutdown-cfg"},
+							Key:                  "ws-drain",
+						},
+					},
+				},
+			},
+			want: int64Ptr(60),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := determineTerminationGracePeriodSeconds(tt.podTemplate, tt.envVars)
+			require.Equal(t, tt.want, got)
 		})
 	}
 }

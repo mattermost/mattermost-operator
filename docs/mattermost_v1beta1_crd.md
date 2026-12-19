@@ -50,6 +50,7 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `external` _[ExternalDatabase](#externaldatabase)_ | Defines the configuration of and external database. |  | Optional: \{\} <br /> |
 | `operatorManaged` _[OperatorManagedDatabase](#operatormanageddatabase)_ | Defines the configuration of database managed by Kubernetes operator. |  | Optional: \{\} <br /> |
+| `unmanaged` _boolean_ | Unmanaged disables all operator database configuration. The user is<br />responsible for supplying MM_SQLSETTINGS_* via spec.mattermostEnv.<br />When true, External and OperatorManaged are ignored. |  | Optional: \{\} <br /> |
 | `disableReadinessCheck` _boolean_ | DisableReadinessCheck instructs Operator to not add init container responsible for checking DB access.<br />Can be used to define custom init containers specified in `spec.PodExtensions.InitContainers`. |  | Optional: \{\} <br /> |
 | `readinessCheck` _[DatabaseReadinessCheck](#databasereadinesscheck)_ | ReadinessCheck configures *how* the readiness init container is built.<br />When nil (default), the Operator uses the legacy "external" mode<br />(postgres:13 / appropriate/curl images). Ignored when<br />DisableReadinessCheck is true. Currently only consulted for the<br />external-database path; operator-managed databases always use the<br />legacy probe. |  | Optional: \{\} <br /> |
 
@@ -120,7 +121,8 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `secret` _string_ | Secret contains data necessary to connect to the external database.<br />The Kubernetes Secret should contain:<br />  - Key: DB_CONNECTION_STRING \| Value: Full database connection string.<br />It can also contain optional fields, such as:<br />  - Key: MM_SQLSETTINGS_DATASOURCEREPLICAS \| Value: Connection string to read replicas of the database.<br />  - Key: DB_CONNECTION_CHECK_URL \| Value: The URL used for checking that the database is accessible.<br />    Omitting this value in the secret will cause Operator to skip adding init container for database check. |  |  |
+| `secret` _string_ | Secret contains data necessary to connect to the external database.<br />The Kubernetes Secret should contain:<br />  - Key: DB_CONNECTION_STRING (or the key configured via connectionStringKey) \| Value: Full database connection string.<br />It can also contain optional fields, such as:<br />  - Key: MM_SQLSETTINGS_DATASOURCEREPLICAS \| Value: Connection string to read replicas of the database.<br />  - Key: DB_CONNECTION_CHECK_URL \| Value: The URL used for checking that the database is accessible.<br />    Omitting this value in the secret will cause Operator to skip adding init container for database check. |  |  |
+| `connectionStringKey` _string_ | ConnectionStringKey overrides the Secret key used to resolve the database<br />connection string. Defaults to "DB_CONNECTION_STRING". Useful when the<br />referenced Secret is produced by another operator (e.g. cloudnative-pg<br />exposes the URI under the "uri" key). When set, the Operator will also<br />fall back to this key for MM_SQLSETTINGS_DATASOURCE when no<br />MM_SQLSETTINGS_DATASOURCE entry is present in the Secret. |  | MaxLength: 253 <br />MinLength: 1 <br />Pattern: `^[-._a-zA-Z0-9]+$` <br />Optional: \{\} <br /> |
 
 
 #### ExternalFileStore
@@ -449,13 +451,14 @@ _Appears in:_
 | `containerSecurityContext` _[SecurityContext](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.33/#securitycontext-v1-core)_ | Defines the security context for the Mattermost app server container. |  | Optional: \{\} <br /> |
 | `extraAnnotations` _object (keys:string, values:string)_ | Defines annotations to add to the Mattermost app server pods.<br />Overrides of default prometheus annotations are ignored. |  | Optional: \{\} <br /> |
 | `extraLabels` _object (keys:string, values:string)_ | Defines labels to add to the Mattermost app server pods.<br />Overrides what is set in ResourceLabels, does not override default labels (app and cluster labels). |  | Optional: \{\} <br /> |
+| `terminationGracePeriodSeconds` _integer_ | Defines the duration in seconds the pod needs to terminate gracefully.<br />Should be greater than or equal to the sum of server shutdown delay, WebSocket drain,<br />and HTTP shutdown timeout plus a safety margin. When unset, derived from the effective<br />shutdown settings (defaulting to 5s delay + 10s drain + 10s timeout) plus a 30s buffer,<br />with a minimum of 60s (60s by default). Note: if MM_SERVICESETTINGS_SHUTDOWN* or<br />MM_SERVICESETTINGS_WEBSOCKETDRAINSECONDS are supplied via valueFrom (e.g. a Secret or<br />ConfigMap), the operator cannot inspect their values and falls back to the 60s default;<br />set podTemplate.terminationGracePeriodSeconds explicitly in that case. |  | Minimum: 0 <br />Optional: \{\} <br /> |
 
 
 #### Probes
 
 
 
-Probes defines configuration of liveness and readiness probe for Mattermost pods.
+Probes defines configuration of liveness, readiness, and startup probes for Mattermost pods.
 
 
 
@@ -466,6 +469,9 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `livenessProbe` _[Probe](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.33/#probe-v1-core)_ | Defines the probe to check if the application is up and running. |  | Optional: \{\} <br /> |
 | `readinessProbe` _[Probe](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.33/#probe-v1-core)_ | Defines the probe to check if the application is ready to accept traffic. |  | Optional: \{\} <br /> |
+| `startupProbe` _[Probe](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.33/#probe-v1-core)_ | Defines the probe to check if the application has finished starting up.<br />When unset and useSplitProbes is true, defaults to HTTP GET /startupz on probePort (default 8088). |  | Optional: \{\} <br /> |
+| `useSplitProbes` _boolean_ | UseSplitProbes switches the default probe endpoints from /api/v4/system/ping on port 8065<br />to the split Kubernetes probe endpoints (/livez, /readyz, /startupz) on the dedicated probe<br />port (default 8088, configuring MM_SERVICESETTINGS_PROBELISTENADDRESS without exposing the<br />probe port on the Service or Ingress).<br />Defaults to false for backwards compatibility with older Mattermost server images. |  | Optional: \{\} <br /> |
+| `probePort` _integer_ | ProbePort defines the dedicated container port used for split probes (/livez, /readyz, /startupz)<br />and MM_SERVICESETTINGS_PROBELISTENADDRESS when useSplitProbes is true. Defaults to 8088.<br />This port is never exposed on the Service or Ingress. |  | Maximum: 65535 <br />Minimum: 1 <br />Optional: \{\} <br /> |
 
 
 #### ResourcePatch
