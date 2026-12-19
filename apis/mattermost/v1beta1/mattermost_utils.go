@@ -84,8 +84,8 @@ func (mm *Mattermost) SetDefaults() error {
 	return nil
 }
 
-// validatePodDisruptionBudget rejects specs that the policy/v1 API refuses, for
-// resources stored before the CRD validation rule existed.
+// validatePodDisruptionBudget rejects specs that the policy/v1 API refuses. The
+// check runs here, not as a CRD CEL rule, because CEL rules need Kubernetes 1.23+.
 func validatePodDisruptionBudget(pdb *PodDisruptionBudget) error {
 	if pdb != nil && pdb.MinAvailable != nil && pdb.MaxUnavailable != nil {
 		return errors.New("podDisruptionBudget: minAvailable and maxUnavailable are mutually exclusive")

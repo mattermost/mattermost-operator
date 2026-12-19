@@ -250,7 +250,6 @@ type Scheduling struct {
 }
 
 // PodDisruptionBudget defines configuration for the PodDisruptionBudget of Mattermost pods.
-// +kubebuilder:validation:XValidation:rule="!(has(self.minAvailable) && has(self.maxUnavailable))",message="minAvailable and maxUnavailable are mutually exclusive"
 type PodDisruptionBudget struct {
 	// Enabled controls whether a PodDisruptionBudget is created when replicas > 1.
 	// Defaults to true when replicas > 1.
