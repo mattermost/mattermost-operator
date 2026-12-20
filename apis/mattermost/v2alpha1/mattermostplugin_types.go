@@ -1,0 +1,488 @@
+// Copyright (c) 2017-present Mattermost, Inc. All Rights Reserved.
+// See License.txt for license information.
+
+package v2alpha1
+
+import (
+	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+)
+
+// PluginPlacement selects whether a plugin runs in-process on Core or as a remote pod.
+// +kubebuilder:validation:Enum=inProcess;remote
+type PluginPlacement string
+
+const (
+	PluginPlacementInProcess PluginPlacement = "inProcess"
+	PluginPlacementRemote    PluginPlacement = "remote"
+)
+
+// PluginRuntime selects the remote pod runtime mode.
+// +kubebuilder:validation:Enum=runner;v2
+type PluginRuntime string
+
+const (
+	// PluginRuntimeRunner runs an unmodified v1 plugin inside the Mode 2 plugin-runner bridge.
+	PluginRuntimeRunner PluginRuntime = "runner"
+	// PluginRuntimeV2 runs a standalone Plugin v2 binary directly (Mode 4).
+	PluginRuntimeV2 PluginRuntime = "v2"
+)
+
+// PluginConfigSource declares the authoritative owner of plugin settings.
+// +kubebuilder:validation:Enum=cr;console
+type PluginConfigSource string
+
+const (
+	PluginConfigSourceCR      PluginConfigSource = "cr"
+	PluginConfigSourceConsole PluginConfigSource = "console"
+)
+
+// PluginDatabaseTier selects the v2 database access tier.
+// +kubebuilder:validation:Enum=none;own_tables;compliance_views;all_tables
+type PluginDatabaseTier string
+
+const (
+	PluginDatabaseTierNone            PluginDatabaseTier = "none"
+	PluginDatabaseTierOwnTables       PluginDatabaseTier = "own_tables"
+	PluginDatabaseTierComplianceViews PluginDatabaseTier = "compliance_views"
+	PluginDatabaseTierAllTables       PluginDatabaseTier = "all_tables"
+)
+
+// PluginPoolerMode selects the database connection pooler mode.
+// +kubebuilder:validation:Enum=direct;transaction
+type PluginPoolerMode string
+
+const (
+	PluginPoolerModeDirect      PluginPoolerMode = "direct"
+	PluginPoolerModeTransaction PluginPoolerMode = "transaction"
+)
+
+// PluginTLSMode selects how mTLS certificates are issued for the plugin pod.
+// +kubebuilder:validation:Enum=operator-ca;cert-manager;existing-secret
+type PluginTLSMode string
+
+const (
+	PluginTLSModeOperatorCA     PluginTLSMode = "operator-ca"
+	PluginTLSModeCertManager    PluginTLSMode = "cert-manager"
+	PluginTLSModeExistingSecret PluginTLSMode = "existing-secret"
+)
+
+// PluginState describes the lifecycle state of a MattermostPlugin.
+type PluginState string
+
+const (
+	PluginStateReconciling      PluginState = "reconciling"
+	PluginStateReady            PluginState = "ready"
+	PluginStateFailed           PluginState = "failed"
+	PluginStateApprovalRequired PluginState = "approvalRequired"
+	PluginStateSkewRejected     PluginState = "skewRejected"
+)
+
+// RotationState tracks paired-role database credential rotation in CR status.
+// +kubebuilder:validation:Enum=idle;overlapping;converged
+type RotationState string
+
+const (
+	RotationStateIdle        RotationState = "idle"
+	RotationStateOverlapping RotationState = "overlapping"
+	RotationStateConverged   RotationState = "converged"
+)
+
+const (
+	// AnnotationServerSHA is set on the parent Mattermost CR to declare the Core
+	// server git SHA for Mode 2 plugin-runner version-skew verification.
+	AnnotationServerSHA = "mattermost.com/server-sha"
+
+	// AnnotationBridgeSchemaVersion is set on the parent Mattermost CR to declare
+	// the expected Mode 2 bridge schema version.
+	AnnotationBridgeSchemaVersion = "mattermost.com/bridge-schema-version"
+)
+
+// PluginStaticFilter defines CR-level static hook filter predicates (e.g. Mode 2 github).
+type PluginStaticFilter struct {
+	// MessageContains matches posts whose message contains any of the listed substrings.
+	// +optional
+	MessageContains []string `json:"messageContains,omitempty"`
+	// ChannelTypes restricts hook dispatch to specific channel types (O, P, D, G).
+	// +optional
+	ChannelTypes []string `json:"channelTypes,omitempty"`
+	// PostTypes restricts hook dispatch to specific post types.
+	// +optional
+	PostTypes []string `json:"postTypes,omitempty"`
+}
+
+// PluginProvisionerSpec configures the Mode 4 Operator Provisioner Job.
+type PluginProvisionerSpec struct {
+	// Image is the container image used for the short-lived DB provisioner Job.
+	// +optional
+	Image string `json:"image,omitempty"`
+	// CoreDBSecretName references the installation's scoped DB Secret used to call mm_provision.
+	// +optional
+	CoreDBSecretName string `json:"coreDBSecretName,omitempty"`
+	// ServiceAccountName optionally overrides the Provisioner Job ServiceAccount.
+	// +optional
+	ServiceAccountName string `json:"serviceAccountName,omitempty"`
+}
+
+// PluginDatabaseSpec configures database access and provisioning for a plugin.
+type PluginDatabaseSpec struct {
+	// Tier selects the database isolation tier. Defaults to "none" (zero DB credentials).
+	// +kubebuilder:default=none
+	// +optional
+	Tier PluginDatabaseTier `json:"tier,omitempty"`
+
+	// LegacySharedOptIn explicitly opts a Mode 2 plugin-runner into Core's shared DB.
+	// Disabled by default (Mode 2 pilots receive zero DB credentials).
+	// +optional
+	LegacySharedOptIn bool `json:"legacySharedOptIn,omitempty"`
+
+	// ExistingSecret references a DBA/Vault/CNPG pre-provisioned Secret containing primary.dsn.
+	// +optional
+	ExistingSecret string `json:"existingSecret,omitempty"`
+
+	// ExternalDsnSecret references an external Postgres DSN Secret (legal only for pure own_tables).
+	// +optional
+	ExternalDsnSecret string `json:"externalDsnSecret,omitempty"`
+
+	// PoolerMode selects SDK pooler-safe mode ("direct" or "transaction").
+	// +kubebuilder:default=direct
+	// +optional
+	PoolerMode PluginPoolerMode `json:"poolerMode,omitempty"`
+
+	// MaxOpenConns is the aggregate connection budget across all replicas.
+	// +optional
+	MaxOpenConns int32 `json:"maxOpenConns,omitempty"`
+
+	// Provisioner configures the Operator-managed Provisioner Job for Mode 4 dynamic DB provisioning.
+	// +optional
+	Provisioner *PluginProvisionerSpec `json:"provisioner,omitempty"`
+}
+
+// PluginEgressSpec configures allow-only egress rules for Operator-generated NetworkPolicy.
+type PluginEgressSpec struct {
+	// AdditionalCIDRs lists external CIDRs the plugin is allowed to reach (always excluding Core PG/Valkey).
+	// +optional
+	AdditionalCIDRs []string `json:"additionalCIDRs,omitempty"`
+
+	// AdditionalHosts lists external hostnames declared for FQDN-capable CNIs and config validation.
+	// +optional
+	AdditionalHosts []string `json:"additionalHosts,omitempty"`
+
+	// BlockPrivateDefault blocks RFC1918/link-local CIDRs by default when true.
+	// +optional
+	BlockPrivateDefault *bool `json:"blockPrivateDefault,omitempty"`
+
+	// CorePostgresCIDRs lists Core's Postgres CIDRs explicitly excluded via ipBlock.except.
+	// +optional
+	CorePostgresCIDRs []string `json:"corePostgresCIDRs,omitempty"`
+
+	// CoreValkeyCIDRs lists Core's Valkey/Redis CIDRs explicitly excluded via ipBlock.except.
+	// +optional
+	CoreValkeyCIDRs []string `json:"coreValkeyCIDRs,omitempty"`
+
+	// DatabaseCIDRs lists the plugin's own DB endpoint CIDRs (permitted only when database.tier != "none").
+	// +optional
+	DatabaseCIDRs []string `json:"databaseCIDRs,omitempty"`
+
+	// DatabasePort overrides the plugin DB port (defaults to 5432).
+	// +kubebuilder:default=5432
+	// +optional
+	DatabasePort int32 `json:"databasePort,omitempty"`
+
+	// CoreGatewayPort overrides the Core Connect API Gateway port (defaults to 8444).
+	// +kubebuilder:default=8444
+	// +optional
+	CoreGatewayPort int32 `json:"coreGatewayPort,omitempty"`
+}
+
+// PluginNetworkPolicySpec configures Layer 3 NetworkPolicy enforcement.
+type PluginNetworkPolicySpec struct {
+	// ExistingPolicy names a customer-supplied NetworkPolicy; when set, the Operator does not generate one.
+	// +optional
+	ExistingPolicy string `json:"existingPolicy,omitempty"`
+
+	// CustomPolicy supplies a complete NetworkPolicySpec rendered by the Operator in place of the default policy.
+	// +optional
+	CustomPolicy *networkingv1.NetworkPolicySpec `json:"customPolicy,omitempty"`
+
+	// Egress configures allow-only egress rules for the Operator-generated default-deny NetworkPolicy.
+	// +optional
+	Egress *PluginEgressSpec `json:"egress,omitempty"`
+}
+
+// CertManagerIssuerRef references a namespaced cert-manager Issuer (never a shared ClusterIssuer).
+type CertManagerIssuerRef struct {
+	Name string `json:"name"`
+	// +kubebuilder:default=Issuer
+	// +optional
+	Kind string `json:"kind,omitempty"`
+	// +kubebuilder:default=cert-manager.io
+	// +optional
+	Group string `json:"group,omitempty"`
+}
+
+// PluginTLSSpec configures mTLS certificate issuance and rotation.
+type PluginTLSSpec struct {
+	// Mode selects operator-ca (default airgap ECDSA P-256 CA), cert-manager, or existing-secret.
+	// +kubebuilder:default=operator-ca
+	// +optional
+	Mode PluginTLSMode `json:"mode,omitempty"`
+
+	// ExistingSecret references a pre-created TLS Secret when Mode is "existing-secret".
+	// +optional
+	ExistingSecret string `json:"existingSecret,omitempty"`
+
+	// CertManagerIssuerRef references a dedicated namespaced Issuer when Mode is "cert-manager".
+	// +optional
+	CertManagerIssuerRef *CertManagerIssuerRef `json:"certManagerIssuerRef,omitempty"`
+
+	// RotateBeforeDays triggers automatic leaf renewal when remaining validity falls below this threshold.
+	// Defaults to 30 days (renewing 90-day leaves at day 60).
+	// +kubebuilder:default=30
+	// +optional
+	RotateBeforeDays int32 `json:"rotateBeforeDays,omitempty"`
+}
+
+// PluginProxySpec configures deployment-time cooperative proxy environment variables.
+type PluginProxySpec struct {
+	// +optional
+	HTTPProxy string `json:"httpProxy,omitempty"`
+	// +optional
+	HTTPSProxy string `json:"httpsProxy,omitempty"`
+	// +optional
+	NoProxy string `json:"noProxy,omitempty"`
+}
+
+// MattermostPluginSpec defines the desired state of a MattermostPlugin.
+type MattermostPluginSpec struct {
+	// PluginID is the canonical Mattermost plugin identifier (e.g. "github", "com.mattermost.weave").
+	// +kubebuilder:validation:MinLength=1
+	PluginID string `json:"pluginID"`
+
+	// MattermostRef references the parent Mattermost installation in the same namespace.
+	MattermostRef corev1.LocalObjectReference `json:"mattermostRef"`
+
+	// Placement selects per-plugin placement ("remote" or "inProcess").
+	// +kubebuilder:default=remote
+	// +optional
+	Placement PluginPlacement `json:"placement,omitempty"`
+
+	// Runtime selects "runner" (Mode 2 v1 bridge) or "v2" (Mode 4 standalone pod).
+	// +kubebuilder:default=runner
+	// +optional
+	Runtime PluginRuntime `json:"runtime,omitempty"`
+
+	// Image is the container image for the plugin or plugin-runner pod.
+	// +kubebuilder:validation:MinLength=1
+	Image string `json:"image"`
+
+	// ImagePullPolicy overrides the container image pull policy.
+	// +optional
+	ImagePullPolicy corev1.PullPolicy `json:"imagePullPolicy,omitempty"`
+
+	// ImagePullSecrets lists image pull secrets attached to the plugin pod.
+	// +optional
+	ImagePullSecrets []corev1.LocalObjectReference `json:"imagePullSecrets,omitempty"`
+
+	// ServerVersionSHA declares the Core server git SHA this Mode 2 plugin-runner was built against.
+	// If the parent Mattermost CR declares a different SHA, the Operator rejects the rollout and keeps old replicas serving.
+	// +optional
+	ServerVersionSHA string `json:"serverVersionSHA,omitempty"`
+
+	// BridgeSchemaVersion declares the Mode 2 bridge schema version for compatibility checks.
+	// +optional
+	BridgeSchemaVersion string `json:"bridgeSchemaVersion,omitempty"`
+
+	// Replicas is the desired pod count. Scale-to-zero (0) is forbidden in v2.0.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:default=1
+	// +optional
+	Replicas *int32 `json:"replicas,omitempty"`
+
+	// MaxReplicas bounds autoscaling and sets MM_PLUGIN_POOL_DIVISOR. Defaults to Replicas.
+	// +kubebuilder:validation:Minimum=1
+	// +optional
+	MaxReplicas *int32 `json:"maxReplicas,omitempty"`
+
+	// Resources specifies CPU/memory requests and limits for the plugin container.
+	// +optional
+	Resources corev1.ResourceRequirements `json:"resources,omitempty"`
+
+	// ConfigSource declares whether plugin configuration is owned by GitOps CR or System Console.
+	// +kubebuilder:default=cr
+	// +optional
+	ConfigSource PluginConfigSource `json:"configSource,omitempty"`
+
+	// PermissionsSHA256 is the approved manifest permissions hash for GitOps consent enforcement.
+	// +optional
+	PermissionsSHA256 string `json:"permissionsSha256,omitempty"`
+
+	// AcknowledgedCapabilities lists explicitly acknowledged Elevated/Critical capabilities.
+	// +optional
+	AcknowledgedCapabilities []string `json:"acknowledgedCapabilities,omitempty"`
+
+	// StaticFilters declares CR-level static hook filters (e.g. MessageWillBePosted message_contains).
+	// +optional
+	StaticFilters map[string]PluginStaticFilter `json:"staticFilters,omitempty"`
+
+	// Database configures database isolation tier, opt-out secrets, and provisioning.
+	// +optional
+	Database PluginDatabaseSpec `json:"database,omitempty"`
+
+	// NetworkPolicy configures Layer 3 allow-only ingress/egress enforcement.
+	// +optional
+	NetworkPolicy PluginNetworkPolicySpec `json:"networkPolicy,omitempty"`
+
+	// TLS configures mTLS certificate issuance and rotation.
+	// +optional
+	TLS PluginTLSSpec `json:"tls,omitempty"`
+
+	// Proxy configures deployment-time HTTP_PROXY/HTTPS_PROXY/NO_PROXY env vars.
+	// +optional
+	Proxy *PluginProxySpec `json:"proxy,omitempty"`
+
+	// SecretRefs mounts external Secrets at /var/run/secrets/mattermost/plugin-secrets (0400).
+	// +optional
+	SecretRefs []corev1.LocalObjectReference `json:"secretRefs,omitempty"`
+
+	// Env appends additional non-reserved environment variables to the plugin container.
+	// +optional
+	Env []corev1.EnvVar `json:"env,omitempty"`
+}
+
+// PluginTLSStatus reports mTLS certificate lifecycle status.
+type PluginTLSStatus struct {
+	// ActiveCAGeneration is the generation counter of the active internal CA.
+	ActiveCAGeneration int64 `json:"activeCAGeneration,omitempty"`
+	// LeafNotAfter is the expiry timestamp of the active plugin leaf certificate.
+	LeafNotAfter *metav1.Time `json:"leafNotAfter,omitempty"`
+	// DualRootActive is true while both the old and new CA roots are present in the trust bundle.
+	DualRootActive bool `json:"dualRootActive,omitempty"`
+	// SecretName is the name of the TLS Secret mounted by the plugin pod.
+	SecretName string `json:"secretName,omitempty"`
+}
+
+// PluginDatabaseStatus tracks DB provisioning and paired-role rotation state owned by CR status.
+type PluginDatabaseStatus struct {
+	// RotationState is the paired-role rotation state machine ("idle", "overlapping", "converged").
+	RotationState RotationState `json:"rotationState,omitempty"`
+	// ActiveSlot is the currently active paired login slot ("a" or "b").
+	ActiveSlot string `json:"activeSlot,omitempty"`
+	// DSNGeneration is incremented on each credential rotation.
+	DSNGeneration int64 `json:"dsnGeneration,omitempty"`
+	// SecretName is the active DB Secret mounted by the plugin pod (empty for tier: none).
+	SecretName string `json:"secretName,omitempty"`
+	// ProvisionerJobName is the most recent Provisioner Job created for this plugin.
+	ProvisionerJobName string `json:"provisionerJobName,omitempty"`
+}
+
+// MattermostPluginStatus defines the observed state of a MattermostPlugin.
+type MattermostPluginStatus struct {
+	// State is the high-level reconciliation state.
+	State PluginState `json:"state,omitempty"`
+	// ObservedGeneration is the most recent spec.generation observed by the controller.
+	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
+	// DNSSlug is the deterministic <= 33-char Kubernetes DNS slug derived from pluginID.
+	DNSSlug string `json:"dnsSlug,omitempty"`
+	// PGSlug is the deterministic <= 20-byte PostgreSQL slug derived from pluginID.
+	PGSlug string `json:"pgSlug,omitempty"`
+	// ServiceName is the headless Service name (mm-plugin-<dns_slug>).
+	ServiceName string `json:"serviceName,omitempty"`
+	// SAN is the plugin mTLS DNS Subject Alternative Name (mm-plugin-<dns_slug>.<ns>.svc).
+	SAN string `json:"san,omitempty"`
+	// Replicas is the total number of non-terminated pods targeted by the Deployment.
+	Replicas int32 `json:"replicas,omitempty"`
+	// ReadyReplicas is the number of ready plugin pods.
+	ReadyReplicas int32 `json:"readyReplicas,omitempty"`
+	// TLS reports certificate and CA rollover status.
+	// +optional
+	TLS *PluginTLSStatus `json:"tls,omitempty"`
+	// Database reports DB provisioning and rotation status.
+	// +optional
+	Database *PluginDatabaseStatus `json:"database,omitempty"`
+	// Conditions represent the latest available observations of the plugin's state.
+	// +optional
+	Conditions []metav1.Condition `json:"conditions,omitempty"`
+}
+
+// +kubebuilder:object:root=true
+// +kubebuilder:subresource:status
+// +kubebuilder:resource:shortName=mmplugin
+// +kubebuilder:printcolumn:name="PluginID",type="string",JSONPath=".spec.pluginID"
+// +kubebuilder:printcolumn:name="Runtime",type="string",JSONPath=".spec.runtime"
+// +kubebuilder:printcolumn:name="State",type="string",JSONPath=".status.state"
+// +kubebuilder:printcolumn:name="Ready",type="integer",JSONPath=".status.readyReplicas"
+// +kubebuilder:printcolumn:name="Replicas",type="integer",JSONPath=".status.replicas"
+// +kubebuilder:printcolumn:name="Age",type="date",JSONPath=".metadata.creationTimestamp"
+
+// MattermostPlugin is the Schema for the mattermostplugins API.
+type MattermostPlugin struct {
+	metav1.TypeMeta   `json:",inline"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
+
+	Spec   MattermostPluginSpec   `json:"spec,omitempty"`
+	Status MattermostPluginStatus `json:"status,omitempty"`
+}
+
+// +kubebuilder:object:root=true
+
+// MattermostPluginList contains a list of MattermostPlugin.
+type MattermostPluginList struct {
+	metav1.TypeMeta `json:",inline"`
+	metav1.ListMeta `json:"metadata,omitempty"`
+	Items           []MattermostPlugin `json:"items"`
+}
+
+func init() {
+	SchemeBuilder.Register(&MattermostPlugin{}, &MattermostPluginList{})
+}
+
+// EffectiveReplicas returns the desired replica count, defaulting to 1.
+func (p *MattermostPlugin) EffectiveReplicas() int32 {
+	if p.Spec.Replicas == nil || *p.Spec.Replicas < 1 {
+		return 1
+	}
+	return *p.Spec.Replicas
+}
+
+// EffectiveMaxReplicas returns MaxReplicas if set and >= EffectiveReplicas, otherwise EffectiveReplicas.
+func (p *MattermostPlugin) EffectiveMaxReplicas() int32 {
+	rep := p.EffectiveReplicas()
+	if p.Spec.MaxReplicas == nil || *p.Spec.MaxReplicas < rep {
+		return rep
+	}
+	return *p.Spec.MaxReplicas
+}
+
+// EffectivePlacement returns the placement, defaulting to remote.
+func (p *MattermostPlugin) EffectivePlacement() PluginPlacement {
+	if p.Spec.Placement == "" {
+		return PluginPlacementRemote
+	}
+	return p.Spec.Placement
+}
+
+// EffectiveRuntime returns the runtime, defaulting to runner.
+func (p *MattermostPlugin) EffectiveRuntime() PluginRuntime {
+	if p.Spec.Runtime == "" {
+		return PluginRuntimeRunner
+	}
+	return p.Spec.Runtime
+}
+
+// EffectiveDatabaseTier returns the DB tier, defaulting to none.
+func (p *MattermostPlugin) EffectiveDatabaseTier() PluginDatabaseTier {
+	if p.Spec.Database.Tier == "" {
+		return PluginDatabaseTierNone
+	}
+	return p.Spec.Database.Tier
+}
+
+// RequiresDatabase returns true if the plugin receives database credentials and :5432 egress.
+func (p *MattermostPlugin) RequiresDatabase() bool {
+	if p.EffectiveDatabaseTier() != PluginDatabaseTierNone {
+		return true
+	}
+	return p.EffectiveRuntime() == PluginRuntimeRunner && p.Spec.Database.LegacySharedOptIn
+}

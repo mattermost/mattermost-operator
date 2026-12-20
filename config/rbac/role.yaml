@@ -66,6 +66,19 @@ rules:
     resources:
       - ingresses
       - ingressclasses
+      - networkpolicies
+    verbs:
+      - '*'
+  - apiGroups:
+      - policy
+    resources:
+      - poddisruptionbudgets
+    verbs:
+      - '*'
+  - apiGroups:
+      - autoscaling
+    resources:
+      - horizontalpodautoscalers
     verbs:
       - '*'
   - apiGroups:
