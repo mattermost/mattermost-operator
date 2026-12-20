@@ -538,6 +538,29 @@ spec:
                 description: BridgeSchemaVersion declares the Mode 2 bridge schema
                   version for compatibility checks.
                 type: string
+              bundle:
+                description: |-
+                  Bundle configures a System Console .tar.gz plugin bundle fetched over mTLS
+                  by the plugin-v2-loader initContainer as an alternative to spec.image.
+                properties:
+                  bundleSHA256:
+                    description: BundleSHA256 is the expected 64-character lowercase
+                      hex SHA-256 digest of the bundle.
+                    pattern: ^[a-f0-9]{64}$
+                    type: string
+                  bundleURL:
+                    description: BundleURL is the Core mTLS URL serving the .tar.gz
+                      plugin bundle.
+                    minLength: 1
+                    type: string
+                  loaderImage:
+                    description: LoaderImage optionally overrides the default plugin-v2-loader
+                      initContainer image.
+                    type: string
+                required:
+                - bundleSHA256
+                - bundleURL
+                type: object
               configSource:
                 default: cr
                 description: ConfigSource declares whether plugin configuration is
@@ -833,7 +856,7 @@ spec:
                 description: |-
                   Image is the container image for the plugin or plugin-runner pod.
                   Mode 4 (runtime: v2) requires digest-pinned @sha256: references unless allowUnpinnedImage is true.
-                minLength: 1
+                  Optional when spec.bundle is configured for System Console .tar.gz installs.
                 type: string
               imagePullPolicy:
                 description: ImagePullPolicy overrides the container image pull policy.
@@ -1565,7 +1588,6 @@ spec:
                     type: integer
                 type: object
             required:
-            - image
             - mattermostRef
             - pluginID
             type: object

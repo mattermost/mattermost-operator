@@ -127,7 +127,32 @@ const (
 	// AnnotationBridgeSchemaVersion is set on the parent Mattermost CR to declare
 	// the expected Mode 2 bridge schema version.
 	AnnotationBridgeSchemaVersion = "mattermost.com/bridge-schema-version"
+
+	// LabelManagedBy identifies the authoritative owner of a MattermostPlugin CR.
+	LabelManagedBy = "mattermost.com/managed-by"
+	// ManagedByConsole marks a MattermostPlugin CR synced from Core's System Console.
+	ManagedByConsole = "console"
+	// ManagedByGitOps marks a MattermostPlugin CR managed via GitOps or manual apply.
+	ManagedByGitOps = "gitops"
+
+	// DefaultLoaderImage is the default initContainer image used to fetch and unpack
+	// System Console .tar.gz plugin bundles over mTLS.
+	DefaultLoaderImage = "mattermost/plugin-v2-loader:latest"
 )
+
+// PluginBundleSource configures a System Console .tar.gz plugin bundle fetched over mTLS
+// by the plugin-v2-loader initContainer as an alternative to a pre-baked OCI image.
+type PluginBundleSource struct {
+	// BundleURL is the Core mTLS URL serving the .tar.gz plugin bundle.
+	// +kubebuilder:validation:MinLength=1
+	BundleURL string `json:"bundleURL"`
+	// BundleSHA256 is the expected 64-character lowercase hex SHA-256 digest of the bundle.
+	// +kubebuilder:validation:Pattern=`^[a-f0-9]{64}$`
+	BundleSHA256 string `json:"bundleSHA256"`
+	// LoaderImage optionally overrides the default plugin-v2-loader initContainer image.
+	// +optional
+	LoaderImage string `json:"loaderImage,omitempty"`
+}
 
 // PluginStaticFilter defines CR-level static hook filter predicates (e.g. Mode 2 github).
 type PluginStaticFilter struct {
@@ -414,8 +439,14 @@ type MattermostPluginSpec struct {
 
 	// Image is the container image for the plugin or plugin-runner pod.
 	// Mode 4 (runtime: v2) requires digest-pinned @sha256: references unless allowUnpinnedImage is true.
-	// +kubebuilder:validation:MinLength=1
-	Image string `json:"image"`
+	// Optional when spec.bundle is configured for System Console .tar.gz installs.
+	// +optional
+	Image string `json:"image,omitempty"`
+
+	// Bundle configures a System Console .tar.gz plugin bundle fetched over mTLS
+	// by the plugin-v2-loader initContainer as an alternative to spec.image.
+	// +optional
+	Bundle *PluginBundleSource `json:"bundle,omitempty"`
 
 	// AllowUnpinnedImage opts out of Mode 4 @sha256: digest pinning for local/dev testing only.
 	// +optional
