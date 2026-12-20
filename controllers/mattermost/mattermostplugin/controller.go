@@ -52,6 +52,7 @@ type MattermostPluginReconciler struct {
 	Scheme             *runtime.Scheme
 	Clock              func() time.Time
 	DefaultLoaderImage string
+	DefaultRunnerImage string
 }
 
 // NewMattermostPluginReconciler creates a MattermostPluginReconciler wired to the manager.
@@ -62,6 +63,7 @@ func NewMattermostPluginReconciler(mgr ctrl.Manager) *MattermostPluginReconciler
 		Scheme:             mgr.GetScheme(),
 		Clock:              time.Now,
 		DefaultLoaderImage: mmv2alpha1.DefaultLoaderImage,
+		DefaultRunnerImage: mmv2alpha1.DefaultRunnerImage,
 	}
 }
 
@@ -781,7 +783,7 @@ func (r *MattermostPluginReconciler) reconcileHeadlessService(ctx context.Contex
 }
 
 func (r *MattermostPluginReconciler) reconcileDeployment(ctx context.Context, p *mmv2alpha1.MattermostPlugin, tlsSecretName, dbSecretName string, dbStatus *mmv2alpha1.PluginDatabaseStatus) (*appsv1.Deployment, error) {
-	desired := pluginres.BuildPluginDeployment(p, tlsSecretName, dbSecretName, r.DefaultLoaderImage)
+	desired := pluginres.BuildPluginDeploymentWithImages(p, tlsSecretName, dbSecretName, r.DefaultLoaderImage, r.DefaultRunnerImage)
 	if dbStatus != nil && dbStatus.MirroredSecretVersion != "" {
 		if desired.Spec.Template.Annotations == nil {
 			desired.Spec.Template.Annotations = map[string]string{}

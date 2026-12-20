@@ -26,6 +26,10 @@ type DesiredStateSyncerConfig struct {
 	// when spec.bundle.loaderImage is not explicitly specified.
 	DefaultLoaderImage string `json:"defaultLoaderImage,omitempty"`
 
+	// DefaultRunnerImage is the default plugin-runner main container image used
+	// for unmodified v1 plugins (runtime: v1-runner).
+	DefaultRunnerImage string `json:"defaultRunnerImage,omitempty"`
+
 	// MaxReplicasCap clamps Console-requested replicas and maxReplicas when > 0.
 	MaxReplicasCap int32 `json:"maxReplicasCap,omitempty"`
 
@@ -46,6 +50,7 @@ func DefaultDesiredStateSyncerConfig() DesiredStateSyncerConfig {
 	return DesiredStateSyncerConfig{
 		AllowConsoleInstalls: true,
 		DefaultLoaderImage:   DefaultLoaderImage,
+		DefaultRunnerImage:   DefaultRunnerImage,
 		SyncInterval:         DefaultDesiredStateSyncInterval,
 		RequestTimeout:       DefaultDesiredStateRequestTimeout,
 	}

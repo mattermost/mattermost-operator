@@ -38,16 +38,23 @@ func BuildServiceAccount(p *mmv2alpha1.MattermostPlugin) *corev1.ServiceAccount 
 }
 
 // BuildDeployment constructs the Mode 2 (plugin-runner) or Mode 4 (v2 standalone) Deployment
-// conforming to Plugin v2 §1, §4.2, and §4.3, using the default loader image for Bundle sources.
+// conforming to Plugin v2 §1, §4.2, and §4.3, using the default loader and runner images.
 func BuildDeployment(p *mmv2alpha1.MattermostPlugin, tlsSecretName, dbSecretName string) *appsv1.Deployment {
 	return BuildPluginDeployment(p, tlsSecretName, dbSecretName, mmv2alpha1.DefaultLoaderImage)
 }
 
-// BuildPluginDeployment constructs the Mode 2 (plugin-runner) or Mode 4 (v2 standalone) Deployment
-// conforming to Plugin v2 §1, §4.2, and §4.3. When spec.bundle is set, it injects the
-// plugin-v2-loader initContainer and /run/plugin-bundle emptyDir volume while preserving
-// Restricted PodSecurity compliance.
+// BuildPluginDeployment constructs the Mode 2 (plugin-runner) or Mode 4 (v2 / v1-runner) Deployment
+// conforming to Plugin v2 §1, §4.2, and §4.3 using the default runner image for v1-runner pods.
 func BuildPluginDeployment(p *mmv2alpha1.MattermostPlugin, tlsSecretName, dbSecretName, defaultLoaderImage string) *appsv1.Deployment {
+	return BuildPluginDeploymentWithImages(p, tlsSecretName, dbSecretName, defaultLoaderImage, mmv2alpha1.DefaultRunnerImage)
+}
+
+// BuildPluginDeploymentWithImages constructs the Mode 2 (plugin-runner) or Mode 4 (v2 / v1-runner)
+// Deployment conforming to Plugin v2 §1, §4.2, and §4.3. When spec.bundle is set, it injects the
+// plugin-v2-loader initContainer and /run/plugin-bundle emptyDir volume while preserving Restricted
+// PodSecurity compliance. For runtime: v1-runner, it runs plugin-runner as the main container
+// pointed at /run/plugin-bundle with MM_PLUGIN_V1_SUPERVISE=true.
+func BuildPluginDeploymentWithImages(p *mmv2alpha1.MattermostPlugin, tlsSecretName, dbSecretName, defaultLoaderImage, defaultRunnerImage string) *appsv1.Deployment {
 	resName := mmv2alpha1.ResourceName(p.Spec.PluginID)
 	labels := ResourceLabels(p)
 	selector := SelectorLabels(p)
@@ -136,6 +143,7 @@ func BuildPluginDeployment(p *mmv2alpha1.MattermostPlugin, tlsSecretName, dbSecr
 	// System Console .tar.gz bundle source: attach plugin-v2-loader initContainer + /run/plugin-bundle emptyDir.
 	var initContainers []corev1.Container
 	containerImage := p.Spec.Image
+	isV1Runner := p.EffectiveRuntime() == mmv2alpha1.PluginRuntimeV1Runner
 	if p.Spec.Bundle != nil {
 		loaderImage := p.Spec.Bundle.LoaderImage
 		if loaderImage == "" {
@@ -145,7 +153,18 @@ func BuildPluginDeployment(p *mmv2alpha1.MattermostPlugin, tlsSecretName, dbSecr
 			loaderImage = mmv2alpha1.DefaultLoaderImage
 		}
 		if containerImage == "" {
-			containerImage = loaderImage
+			if isV1Runner {
+				runnerImage := p.Spec.Bundle.RunnerImage
+				if runnerImage == "" {
+					runnerImage = defaultRunnerImage
+				}
+				if runnerImage == "" {
+					runnerImage = mmv2alpha1.DefaultRunnerImage
+				}
+				containerImage = runnerImage
+			} else {
+				containerImage = loaderImage
+			}
 		}
 
 		pluginBundleSizeLimit := resource.MustParse("256Mi")
@@ -164,6 +183,12 @@ func BuildPluginDeployment(p *mmv2alpha1.MattermostPlugin, tlsSecretName, dbSecr
 		})
 		if p.EffectiveRuntime() != mmv2alpha1.PluginRuntimeRunner {
 			env = append(env, corev1.EnvVar{Name: EnvPluginBundleUnpack, Value: MountPathPluginBundle})
+		}
+		if isV1Runner {
+			env = append(env,
+				corev1.EnvVar{Name: EnvLoaderBundleDir, Value: MountPathPluginBundle},
+				corev1.EnvVar{Name: EnvPluginV1Supervise, Value: "true"},
+			)
 		}
 
 		initContainers = append(initContainers, corev1.Container{
@@ -197,6 +222,15 @@ func BuildPluginDeployment(p *mmv2alpha1.MattermostPlugin, tlsSecretName, dbSecr
 				},
 			},
 		})
+	} else if isV1Runner {
+		if containerImage == "" {
+			if defaultRunnerImage != "" {
+				containerImage = defaultRunnerImage
+			} else {
+				containerImage = mmv2alpha1.DefaultRunnerImage
+			}
+		}
+		env = append(env, corev1.EnvVar{Name: EnvPluginV1Supervise, Value: "true"})
 	}
 
 	// Only attach DB DSN env var and mount when the plugin actually requires database access.

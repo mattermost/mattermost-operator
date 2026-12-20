@@ -503,3 +503,82 @@ func TestPrivilegedDBTierApprovalEnforcement(t *testing.T) {
 	require.NoError(t, k8sClient.Get(ctx, crKey, dep))
 	assert.Equal(t, int32(1), *dep.Spec.Replicas)
 }
+
+func TestDesiredStateSyncerV1AndV2RuntimeRouting(t *testing.T) {
+	scheme := newTestScheme(t)
+	mm, caSecret, caBundle := setupSyncerTestFixtures(t)
+	k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&mmv2alpha1.MattermostPlugin{}).WithObjects(mm, caSecret).Build()
+
+	sha := strings.Repeat("c", 64)
+	srv := newMockMTLSCoreServer(t, caBundle, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(DesiredPluginsResponse{
+			Plugins: []DesiredPlugin{
+				{
+					PluginID:        "com.mattermost.unmodified-v1",
+					ProtocolVersion: 1,
+					BundleURL:       "https://mm-core-gateway.mattermost.svc:8444/v2/operator/bundles/v1.tar.gz",
+					BundleSHA256:    sha,
+					Replicas:        1,
+				},
+				{
+					PluginID:        "com.mattermost.native-v2",
+					ProtocolVersion: 2,
+					BundleURL:       "https://mm-core-gateway.mattermost.svc:8444/v2/operator/bundles/v2.tar.gz",
+					BundleSHA256:    sha,
+					Replicas:        1,
+				},
+			},
+		})
+	}))
+
+	cfg := mmv2alpha1.DefaultDesiredStateSyncerConfig()
+	cfg.CoreDesiredStateURL = srv.URL
+	syncer := NewDesiredStateSyncer(k8sClient, logr.Discard(), cfg)
+
+	reconciler := &MattermostPluginReconciler{
+		Client:             k8sClient,
+		Log:                logr.Discard(),
+		Scheme:             scheme,
+		DefaultLoaderImage: mmv2alpha1.DefaultLoaderImage,
+		DefaultRunnerImage: mmv2alpha1.DefaultRunnerImage,
+	}
+
+	ctx := context.Background()
+	require.NoError(t, syncer.SyncInstallation(ctx, mm))
+
+	// Unmodified v1 plugin routes to runtime: v1-runner and runs plugin-runner as main container.
+	v1Key := types.NamespacedName{Name: mmv2alpha1.ResourceName("com.mattermost.unmodified-v1"), Namespace: mm.Namespace}
+	v1CR := &mmv2alpha1.MattermostPlugin{}
+	require.NoError(t, k8sClient.Get(ctx, v1Key, v1CR))
+	assert.Equal(t, mmv2alpha1.PluginRuntimeV1Runner, v1CR.Spec.Runtime)
+
+	_, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: v1Key})
+	require.NoError(t, err)
+	v1Dep := &appsv1.Deployment{}
+	require.NoError(t, k8sClient.Get(ctx, v1Key, v1Dep))
+	assert.Equal(t, mmv2alpha1.DefaultRunnerImage, v1Dep.Spec.Template.Spec.Containers[0].Image)
+	v1Env := map[string]string{}
+	for _, e := range v1Dep.Spec.Template.Spec.Containers[0].Env {
+		v1Env[e.Name] = e.Value
+	}
+	assert.Equal(t, "/run/plugin-bundle", v1Env["PLUGIN_BUNDLE_DIR"])
+	assert.Equal(t, "true", v1Env["MM_PLUGIN_V1_SUPERVISE"])
+
+	// Native v2 plugin routes to runtime: v2 and runs directly without plugin-runner.
+	v2Key := types.NamespacedName{Name: mmv2alpha1.ResourceName("com.mattermost.native-v2"), Namespace: mm.Namespace}
+	v2CR := &mmv2alpha1.MattermostPlugin{}
+	require.NoError(t, k8sClient.Get(ctx, v2Key, v2CR))
+	assert.Equal(t, mmv2alpha1.PluginRuntimeV2, v2CR.Spec.Runtime)
+
+	_, err = reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: v2Key})
+	require.NoError(t, err)
+	v2Dep := &appsv1.Deployment{}
+	require.NoError(t, k8sClient.Get(ctx, v2Key, v2Dep))
+	assert.Equal(t, mmv2alpha1.DefaultLoaderImage, v2Dep.Spec.Template.Spec.Containers[0].Image)
+	v2Env := map[string]string{}
+	for _, e := range v2Dep.Spec.Template.Spec.Containers[0].Env {
+		v2Env[e.Name] = e.Value
+	}
+	assert.NotContains(t, v2Env, "MM_PLUGIN_V1_SUPERVISE")
+}

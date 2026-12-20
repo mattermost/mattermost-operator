@@ -64,6 +64,7 @@ type Config struct {
 	AllowConsoleInstalls        bool          `envconfig:"default=true"`
 	CoreDesiredStateURL         string        `envconfig:"optional"`
 	DefaultLoaderImage          string        `envconfig:"default=mattermost/plugin-v2-loader:latest"`
+	DefaultRunnerImage          string        `envconfig:"default=mattermost/plugin-runner:latest"`
 	MaxReplicasCap              int32         `envconfig:"default=0"`
 	AllowedImageRegistries      []string      `envconfig:"optional"`
 }
@@ -153,6 +154,7 @@ func main() {
 	}
 	pluginReconciler := mattermostplugin.NewMattermostPluginReconciler(mgr)
 	pluginReconciler.DefaultLoaderImage = config.DefaultLoaderImage
+	pluginReconciler.DefaultRunnerImage = config.DefaultRunnerImage
 	if err = pluginReconciler.SetupWithManager(mgr); err != nil {
 		logger.Error(err, "Unable to create controller", "controller", "MattermostPlugin")
 		os.Exit(1)
@@ -162,6 +164,7 @@ func main() {
 		AllowConsoleInstalls:   config.AllowConsoleInstalls,
 		CoreDesiredStateURL:    config.CoreDesiredStateURL,
 		DefaultLoaderImage:     config.DefaultLoaderImage,
+		DefaultRunnerImage:     config.DefaultRunnerImage,
 		MaxReplicasCap:         config.MaxReplicasCap,
 		AllowedImageRegistries: config.AllowedImageRegistries,
 		SyncInterval:           mmv2alpha1.DefaultDesiredStateSyncInterval,

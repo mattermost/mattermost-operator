@@ -20,12 +20,14 @@ const (
 )
 
 // PluginRuntime selects the remote pod runtime mode.
-// +kubebuilder:validation:Enum=runner;v2
+// +kubebuilder:validation:Enum=runner;v1-runner;v2
 type PluginRuntime string
 
 const (
 	// PluginRuntimeRunner runs an unmodified v1 plugin inside the Mode 2 plugin-runner bridge.
 	PluginRuntimeRunner PluginRuntime = "runner"
+	// PluginRuntimeV1Runner runs an unmodified v1 plugin .tar.gz bundle inside plugin-runner in Mode 4.
+	PluginRuntimeV1Runner PluginRuntime = "v1-runner"
 	// PluginRuntimeV2 runs a standalone Plugin v2 binary directly (Mode 4).
 	PluginRuntimeV2 PluginRuntime = "v2"
 )
@@ -140,6 +142,10 @@ const (
 	// DefaultLoaderImage is the default initContainer image used to fetch and unpack
 	// System Console .tar.gz plugin bundles over mTLS.
 	DefaultLoaderImage = "mattermost/plugin-v2-loader:latest"
+
+	// DefaultRunnerImage is the default main container image used to supervise unmodified
+	// v1 plugin bundles when runtime is v1-runner.
+	DefaultRunnerImage = "mattermost/plugin-runner:latest"
 )
 
 // PluginBundleSource configures a System Console .tar.gz plugin bundle fetched over mTLS
@@ -154,6 +160,10 @@ type PluginBundleSource struct {
 	// LoaderImage optionally overrides the default plugin-v2-loader initContainer image.
 	// +optional
 	LoaderImage string `json:"loaderImage,omitempty"`
+	// RunnerImage optionally overrides the default plugin-runner main container image
+	// when runtime is v1-runner.
+	// +optional
+	RunnerImage string `json:"runnerImage,omitempty"`
 }
 
 // PluginStaticFilter defines CR-level static hook filter predicates (e.g. Mode 2 github).

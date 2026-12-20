@@ -43,6 +43,7 @@ type DesiredPluginsResponse struct {
 // DesiredPlugin describes a single plugin desired by Mattermost System Console.
 type DesiredPlugin struct {
 	PluginID                 string                        `json:"plugin_id"`
+	ProtocolVersion          int                           `json:"protocol_version,omitempty"`
 	Runtime                  mmv2alpha1.PluginRuntime      `json:"runtime,omitempty"`
 	Placement                mmv2alpha1.PluginPlacement    `json:"placement,omitempty"`
 	Image                    string                        `json:"image,omitempty"`
@@ -50,6 +51,7 @@ type DesiredPlugin struct {
 	BundleURL                string                        `json:"bundle_url,omitempty"`
 	BundleSHA256             string                        `json:"bundle_sha256,omitempty"`
 	LoaderImage              string                        `json:"loader_image,omitempty"`
+	RunnerImage              string                        `json:"runner_image,omitempty"`
 	Replicas                 int32                         `json:"replicas,omitempty"`
 	MaxReplicas              int32                         `json:"max_replicas,omitempty"`
 	PermissionsSHA256        string                        `json:"permissions_sha256,omitempty"`
@@ -80,6 +82,9 @@ func NewDesiredStateSyncer(c client.Client, log logr.Logger, cfg mmv2alpha1.Desi
 	}
 	if cfg.DefaultLoaderImage == "" {
 		cfg.DefaultLoaderImage = mmv2alpha1.DefaultLoaderImage
+	}
+	if cfg.DefaultRunnerImage == "" {
+		cfg.DefaultRunnerImage = mmv2alpha1.DefaultRunnerImage
 	}
 	return &DesiredStateSyncer{
 		Client: c,
@@ -294,6 +299,10 @@ func (s *DesiredStateSyncer) buildDesiredSpec(mm *mmv1beta.Mattermost, dp Desire
 		return mmv2alpha1.MattermostPluginSpec{}, fmt.Errorf("loader image %q is not from an allowed registry (%s)",
 			dp.LoaderImage, strings.Join(s.Config.AllowedImageRegistries, ", "))
 	}
+	if dp.RunnerImage != "" && !IsImageRegistryAllowed(dp.RunnerImage, s.Config.AllowedImageRegistries) {
+		return mmv2alpha1.MattermostPluginSpec{}, fmt.Errorf("runner image %q is not from an allowed registry (%s)",
+			dp.RunnerImage, strings.Join(s.Config.AllowedImageRegistries, ", "))
+	}
 
 	replicas := dp.Replicas
 	if replicas < 1 {
@@ -315,7 +324,11 @@ func (s *DesiredStateSyncer) buildDesiredSpec(mm *mmv1beta.Mattermost, dp Desire
 
 	runtimeMode := dp.Runtime
 	if runtimeMode == "" {
-		runtimeMode = mmv2alpha1.PluginRuntimeV2
+		if dp.ProtocolVersion == 1 {
+			runtimeMode = mmv2alpha1.PluginRuntimeV1Runner
+		} else {
+			runtimeMode = mmv2alpha1.PluginRuntimeV2
+		}
 	}
 	placement := dp.Placement
 	if placement == "" {
@@ -353,6 +366,7 @@ func (s *DesiredStateSyncer) buildDesiredSpec(mm *mmv1beta.Mattermost, dp Desire
 			BundleURL:    dp.BundleURL,
 			BundleSHA256: dp.BundleSHA256,
 			LoaderImage:  dp.LoaderImage,
+			RunnerImage:  dp.RunnerImage,
 		}
 	}
 

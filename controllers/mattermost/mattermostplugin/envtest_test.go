@@ -421,4 +421,61 @@ func TestMattermostPluginEnvtestE2E(t *testing.T) {
 	require.Eventually(t, func() bool {
 		return k8sClient.Get(ctx, privResKey, &appsv1.Deployment{}) == nil
 	}, 10*time.Second, 100*time.Millisecond)
+
+	// 9. Invisible v1 plugin execution via v1-runner + plugin-v2-loader against real kube-apiserver.
+	v1BundleURL := "https://mm-core-gateway.plugin-e2e.svc:8444/v2/operator/bundles/com.mattermost.v1-bundle"
+	v1CR := &mmv2alpha1.MattermostPlugin{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "v1-runner-e2e",
+			Namespace: ns.Name,
+			Labels: map[string]string{
+				mmv2alpha1.LabelManagedBy: mmv2alpha1.ManagedByConsole,
+			},
+		},
+		Spec: mmv2alpha1.MattermostPluginSpec{
+			PluginID:      "com.mattermost.v1-bundle",
+			MattermostRef: corev1.LocalObjectReference{Name: mm.Name},
+			Placement:     mmv2alpha1.PluginPlacementRemote,
+			Runtime:       mmv2alpha1.PluginRuntimeV1Runner,
+			ConfigSource:  mmv2alpha1.PluginConfigSourceConsole,
+			Bundle: &mmv2alpha1.PluginBundleSource{
+				BundleURL:    v1BundleURL,
+				BundleSHA256: bundleSHA,
+			},
+		},
+	}
+	require.NoError(t, k8sClient.Create(ctx, v1CR))
+
+	v1ResKey := types.NamespacedName{Name: mmv2alpha1.ResourceName("com.mattermost.v1-bundle"), Namespace: ns.Name}
+	var v1Dep appsv1.Deployment
+	require.Eventually(t, func() bool {
+		return k8sClient.Get(ctx, v1ResKey, &v1Dep) == nil
+	}, 10*time.Second, 100*time.Millisecond)
+
+	require.Len(t, v1Dep.Spec.Template.Spec.InitContainers, 1)
+	v1Loader := v1Dep.Spec.Template.Spec.InitContainers[0]
+	assert.Equal(t, pluginres.LoaderInitContainerName, v1Loader.Name)
+	v1LoaderEnv := map[string]string{}
+	for _, e := range v1Loader.Env {
+		v1LoaderEnv[e.Name] = e.Value
+	}
+	assert.Equal(t, map[string]string{
+		"PLUGIN_BUNDLE_URL":    v1BundleURL,
+		"PLUGIN_BUNDLE_SHA256": bundleSHA,
+		"PLUGIN_BUNDLE_DIR":    pluginres.MountPathPluginBundle,
+		"PLUGIN_TLS_CERT":      pluginres.MountPathTLS + "/tls.crt",
+		"PLUGIN_TLS_KEY":       pluginres.MountPathTLS + "/tls.key",
+		"PLUGIN_TLS_CA":        pluginres.MountPathTLS + "/ca.crt",
+	}, v1LoaderEnv)
+
+	v1Main := v1Dep.Spec.Template.Spec.Containers[0]
+	assert.Equal(t, mmv2alpha1.DefaultRunnerImage, v1Main.Image)
+	assert.True(t, *v1Main.SecurityContext.ReadOnlyRootFilesystem)
+	assert.False(t, *v1Dep.Spec.Template.Spec.AutomountServiceAccountToken)
+	v1MainEnv := map[string]string{}
+	for _, e := range v1Main.Env {
+		v1MainEnv[e.Name] = e.Value
+	}
+	assert.Equal(t, pluginres.MountPathPluginBundle, v1MainEnv[pluginres.EnvLoaderBundleDir])
+	assert.Equal(t, "true", v1MainEnv[pluginres.EnvPluginV1Supervise])
 }

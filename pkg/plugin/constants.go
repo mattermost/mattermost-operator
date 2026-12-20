@@ -58,6 +58,7 @@ const (
 	EnvPluginID               = "MM_PLUGIN_ID"
 	EnvPluginRuntime          = "MM_PLUGIN_RUNTIME"
 	EnvPluginBundleUnpack     = "MM_PLUGIN_BUNDLE_PATH"
+	EnvPluginV1Supervise      = "MM_PLUGIN_V1_SUPERVISE"
 
 	// Standard labels for plugin-owned Kubernetes resources.
 	LabelAppName      = "app.kubernetes.io/name"

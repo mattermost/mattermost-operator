@@ -359,4 +359,86 @@ func TestBuildPluginDeploymentWithBundleLoader(t *testing.T) {
 	p.Spec.Bundle.LoaderImage = "custom.registry.io/my-loader:v9"
 	depOverride := BuildPluginDeployment(p, tlsSecret, "", "registry.example.com/plugin-v2-loader:v2.1.0")
 	assert.Equal(t, "custom.registry.io/my-loader:v9", depOverride.Spec.Template.Spec.InitContainers[0].Image)
+
+	// Native v2 bundle plugin must NOT set MM_PLUGIN_V1_SUPERVISE.
+	mainEnv := map[string]string{}
+	for _, e := range mainC.Env {
+		mainEnv[e.Name] = e.Value
+	}
+	assert.NotContains(t, mainEnv, EnvPluginV1Supervise)
+}
+
+func TestBuildPluginDeploymentV1RunnerBundle(t *testing.T) {
+	bundleSHA := "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+	bundleURL := "https://mm-core-gateway.mattermost.svc:8444/v2/operator/bundles/com.mattermost.v1-legacy"
+
+	p := samplePlugin("com.mattermost.v1-legacy")
+	p.Spec.Runtime = mmv2alpha1.PluginRuntimeV1Runner
+	p.Spec.Image = ""
+	p.Spec.Bundle = &mmv2alpha1.PluginBundleSource{
+		BundleURL:    bundleURL,
+		BundleSHA256: bundleSHA,
+	}
+
+	tlsSecret := mmv2alpha1.TLSSecretName(p.Spec.PluginID)
+	dep := BuildPluginDeploymentWithImages(
+		p,
+		tlsSecret,
+		"",
+		"registry.example.com/plugin-v2-loader:v2.1.0",
+		"registry.example.com/plugin-runner:v10.5.0",
+	)
+
+	podSpec := dep.Spec.Template.Spec
+	require.NotNil(t, podSpec.AutomountServiceAccountToken)
+	assert.False(t, *podSpec.AutomountServiceAccountToken)
+	assert.True(t, *podSpec.SecurityContext.RunAsNonRoot)
+
+	// InitContainer must be plugin-v2-loader with the exact 6 PLUGIN_* env vars.
+	require.Len(t, podSpec.InitContainers, 1)
+	initC := podSpec.InitContainers[0]
+	assert.Equal(t, LoaderInitContainerName, initC.Name)
+	assert.Equal(t, "registry.example.com/plugin-v2-loader:v2.1.0", initC.Image)
+	assert.True(t, *initC.SecurityContext.ReadOnlyRootFilesystem)
+	assert.True(t, *initC.SecurityContext.RunAsNonRoot)
+
+	initEnv := map[string]string{}
+	for _, e := range initC.Env {
+		initEnv[e.Name] = e.Value
+	}
+	assert.Equal(t, map[string]string{
+		"PLUGIN_BUNDLE_URL":    bundleURL,
+		"PLUGIN_BUNDLE_SHA256": bundleSHA,
+		"PLUGIN_BUNDLE_DIR":    MountPathPluginBundle,
+		"PLUGIN_TLS_CERT":      MountPathTLS + "/tls.crt",
+		"PLUGIN_TLS_KEY":       MountPathTLS + "/tls.key",
+		"PLUGIN_TLS_CA":        MountPathTLS + "/ca.crt",
+	}, initEnv)
+
+	// Main container must run plugin-runner pointed at /run/plugin-bundle with MM_PLUGIN_V1_SUPERVISE=true.
+	require.Len(t, podSpec.Containers, 1)
+	mainC := podSpec.Containers[0]
+	assert.Equal(t, "registry.example.com/plugin-runner:v10.5.0", mainC.Image)
+	assert.True(t, *mainC.SecurityContext.ReadOnlyRootFilesystem)
+	assert.True(t, *mainC.SecurityContext.RunAsNonRoot)
+
+	mainEnv := map[string]string{}
+	for _, e := range mainC.Env {
+		mainEnv[e.Name] = e.Value
+	}
+	assert.Equal(t, "v1-runner", mainEnv[EnvPluginRuntime])
+	assert.Equal(t, MountPathPluginBundle, mainEnv[EnvLoaderBundleDir])
+	assert.Equal(t, "true", mainEnv[EnvPluginV1Supervise])
+
+	foundMainBundleMount := false
+	for _, m := range mainC.VolumeMounts {
+		if m.Name == PluginBundleVolumeName && m.MountPath == MountPathPluginBundle && m.ReadOnly {
+			foundMainBundleMount = true
+		}
+	}
+	assert.True(t, foundMainBundleMount, "plugin-runner main container must mount /run/plugin-bundle read-only")
+
+	// DefaultRunnerImage used when BuildPluginDeployment 4-arg helper is called.
+	depDefault := BuildPluginDeployment(p, tlsSecret, "", "registry.example.com/plugin-v2-loader:v2.1.0")
+	assert.Equal(t, mmv2alpha1.DefaultRunnerImage, depDefault.Spec.Template.Spec.Containers[0].Image)
 }
