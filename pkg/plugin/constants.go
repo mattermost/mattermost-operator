@@ -34,6 +34,10 @@ const (
 
 	EnvLoaderBundleURL    = "PLUGIN_BUNDLE_URL"
 	EnvLoaderBundleSHA256 = "PLUGIN_BUNDLE_SHA256"
+	EnvLoaderBundleDir    = "PLUGIN_BUNDLE_DIR"
+	EnvLoaderTLSCert      = "PLUGIN_TLS_CERT"
+	EnvLoaderTLSKey       = "PLUGIN_TLS_KEY"
+	EnvLoaderTLSCA        = "PLUGIN_TLS_CA"
 
 	PrimaryDSNFile = MountPathDB + "/primary.dsn"
 	ReplicaDSNFile = MountPathDB + "/replica.dsn"

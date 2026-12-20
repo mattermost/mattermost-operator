@@ -304,10 +304,14 @@ func TestBuildPluginDeploymentWithBundleLoader(t *testing.T) {
 	for _, e := range initC.Env {
 		initEnv[e.Name] = e.Value
 	}
-	assert.Equal(t, bundleURL, initEnv[EnvLoaderBundleURL])
-	assert.Equal(t, bundleSHA, initEnv[EnvLoaderBundleSHA256])
-	assert.Equal(t, MountPathTLS, initEnv[EnvPluginTLSDir])
-	assert.Equal(t, MountPathPluginBundle, initEnv[EnvPluginBundleUnpack])
+	assert.Equal(t, map[string]string{
+		"PLUGIN_BUNDLE_URL":    bundleURL,
+		"PLUGIN_BUNDLE_SHA256": bundleSHA,
+		"PLUGIN_BUNDLE_DIR":    MountPathPluginBundle,
+		"PLUGIN_TLS_CERT":      MountPathTLS + "/tls.crt",
+		"PLUGIN_TLS_KEY":       MountPathTLS + "/tls.key",
+		"PLUGIN_TLS_CA":        MountPathTLS + "/ca.crt",
+	}, initEnv)
 
 	// Verify Restricted PodSecurity on initContainer.
 	require.NotNil(t, initC.SecurityContext)

@@ -173,8 +173,10 @@ func BuildPluginDeployment(p *mmv2alpha1.MattermostPlugin, tlsSecretName, dbSecr
 			Env: []corev1.EnvVar{
 				{Name: EnvLoaderBundleURL, Value: p.Spec.Bundle.BundleURL},
 				{Name: EnvLoaderBundleSHA256, Value: p.Spec.Bundle.BundleSHA256},
-				{Name: EnvPluginTLSDir, Value: MountPathTLS},
-				{Name: EnvPluginBundleUnpack, Value: MountPathPluginBundle},
+				{Name: EnvLoaderBundleDir, Value: MountPathPluginBundle},
+				{Name: EnvLoaderTLSCert, Value: MountPathTLS + "/tls.crt"},
+				{Name: EnvLoaderTLSKey, Value: MountPathTLS + "/tls.key"},
+				{Name: EnvLoaderTLSCA, Value: MountPathTLS + "/ca.crt"},
 			},
 			VolumeMounts: []corev1.VolumeMount{
 				{Name: "tls", MountPath: MountPathTLS, ReadOnly: true},
