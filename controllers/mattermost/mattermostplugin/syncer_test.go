@@ -1,0 +1,425 @@
+// Copyright (c) 2017-present Mattermost, Inc. All Rights Reserved.
+// See License.txt for license information.
+
+package mattermostplugin
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/json"
+	"encoding/pem"
+	"math/big"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/go-logr/logr"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
+	k8sErrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+
+	mmv1beta "github.com/mattermost/mattermost-operator/apis/mattermost/v1beta1"
+	mmv2alpha1 "github.com/mattermost/mattermost-operator/apis/mattermost/v2alpha1"
+	plugintls "github.com/mattermost/mattermost-operator/pkg/plugin/tls"
+)
+
+func boolPtr(v bool) *bool { return &v }
+
+// newMockMTLSCoreServer starts an httptest TLS server requiring a valid client cert
+// signed by caBundle, matching Core's :8444 mTLS endpoint.
+func newMockMTLSCoreServer(t *testing.T, caBundle *plugintls.CABundle, handler http.Handler) *httptest.Server {
+	t.Helper()
+
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+
+	now := time.Now().UTC()
+	tmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(42),
+		Subject:               pkix.Name{},
+		DNSNames:              []string{"mm-core-gateway.mattermost.svc", "localhost"},
+		IPAddresses:           []net.IP{net.IPv4(127, 0, 0, 1), net.IPv6loopback},
+		NotBefore:             now.Add(-5 * time.Minute),
+		NotAfter:              now.Add(24 * time.Hour),
+		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
+		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		BasicConstraintsValid: true,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, caBundle.Cert, &priv.PublicKey, caBundle.Key)
+	require.NoError(t, err)
+
+	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+	keyDER, err := x509.MarshalECPrivateKey(priv)
+	require.NoError(t, err)
+	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
+
+	serverCert, err := tls.X509KeyPair(certPEM, keyPEM)
+	require.NoError(t, err)
+
+	clientPool := x509.NewCertPool()
+	require.True(t, clientPool.AppendCertsFromPEM(caBundle.TrustBundlePEM()))
+
+	srv := httptest.NewUnstartedServer(handler)
+	srv.TLS = &tls.Config{
+		MinVersion:   tls.VersionTLS13,
+		Certificates: []tls.Certificate{serverCert},
+		ClientAuth:   tls.RequireAndVerifyClientCert,
+		ClientCAs:    clientPool,
+	}
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func setupSyncerTestFixtures(t *testing.T) (*mmv1beta.Mattermost, *corev1.Secret, *plugintls.CABundle) {
+	t.Helper()
+	mm := &mmv1beta.Mattermost{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "mm-prod",
+			Namespace: "mattermost",
+		},
+	}
+	caBundle, err := plugintls.GenerateCA("mattermost-plugin-ca", time.Now().UTC(), plugintls.DefaultCAValidity)
+	require.NoError(t, err)
+
+	caSecret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      mmv2alpha1.CASecretName(mm.Name),
+			Namespace: mm.Namespace,
+		},
+		Data: caBundle.SecretData(),
+	}
+	return mm, caSecret, caBundle
+}
+
+func TestDesiredStateSyncerCreateUpdateDeleteOverMTLS(t *testing.T) {
+	scheme := newTestScheme(t)
+	mm, caSecret, caBundle := setupSyncerTestFixtures(t)
+	k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(mm, caSecret).Build()
+
+	shaV1 := strings.Repeat("a", 64)
+	shaV2 := strings.Repeat("b", 64)
+	var desired atomic.Value
+	desired.Store(DesiredPluginsResponse{
+		Plugins: []DesiredPlugin{
+			{
+				PluginID:     "com.mattermost.demo",
+				BundleURL:    "https://mm-core-gateway.mattermost.svc:8444/v2/operator/bundles/demo-v1.tar.gz",
+				BundleSHA256: shaV1,
+				Replicas:     2,
+			},
+		},
+	})
+
+	var sawClientCert atomic.Bool
+	srv := newMockMTLSCoreServer(t, caBundle, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, DesiredPluginsPath, r.URL.Path)
+		assert.Equal(t, http.MethodGet, r.Method)
+		if r.TLS != nil && len(r.TLS.PeerCertificates) > 0 {
+			sawClientCert.Store(true)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(desired.Load().(DesiredPluginsResponse))
+	}))
+
+	cfg := mmv2alpha1.DefaultDesiredStateSyncerConfig()
+	cfg.CoreDesiredStateURL = srv.URL
+	syncer := NewDesiredStateSyncer(k8sClient, logr.Discard(), cfg)
+
+	ctx := context.Background()
+
+	// 1. Create console-managed CR.
+	require.NoError(t, syncer.SyncInstallation(ctx, mm))
+	assert.True(t, sawClientCert.Load(), "Syncer must authenticate to Core using internal mTLS client cert")
+
+	crKey := types.NamespacedName{Name: mmv2alpha1.ResourceName("com.mattermost.demo"), Namespace: mm.Namespace}
+	cr := &mmv2alpha1.MattermostPlugin{}
+	require.NoError(t, k8sClient.Get(ctx, crKey, cr))
+	assert.Equal(t, mmv2alpha1.ManagedByConsole, cr.Labels[mmv2alpha1.LabelManagedBy])
+	assert.Equal(t, mmv2alpha1.PluginConfigSourceConsole, cr.Spec.ConfigSource)
+	assert.Equal(t, mmv2alpha1.PluginRuntimeV2, cr.Spec.Runtime)
+	require.NotNil(t, cr.Spec.Bundle)
+	assert.Equal(t, shaV1, cr.Spec.Bundle.BundleSHA256)
+	assert.Equal(t, int32(2), *cr.Spec.Replicas)
+
+	// 2. Update console-managed CR when Core updates bundle digest & replicas.
+	desired.Store(DesiredPluginsResponse{
+		Plugins: []DesiredPlugin{
+			{
+				PluginID:     "com.mattermost.demo",
+				BundleURL:    "https://mm-core-gateway.mattermost.svc:8444/v2/operator/bundles/demo-v2.tar.gz",
+				BundleSHA256: shaV2,
+				LoaderImage:  "ghcr.io/mattermost/plugin-v2-loader:v2.1.0",
+				Replicas:     3,
+			},
+		},
+	})
+	require.NoError(t, syncer.SyncInstallation(ctx, mm))
+	require.NoError(t, k8sClient.Get(ctx, crKey, cr))
+	assert.Equal(t, shaV2, cr.Spec.Bundle.BundleSHA256)
+	assert.Equal(t, "ghcr.io/mattermost/plugin-v2-loader:v2.1.0", cr.Spec.Bundle.LoaderImage)
+	assert.Equal(t, int32(3), *cr.Spec.Replicas)
+
+	// 3. Delete console-managed CR when Core disables or removes it.
+	desired.Store(DesiredPluginsResponse{
+		Plugins: []DesiredPlugin{
+			{
+				PluginID: "com.mattermost.demo",
+				Enabled:  boolPtr(false),
+			},
+		},
+	})
+	require.NoError(t, syncer.SyncInstallation(ctx, mm))
+	err := k8sClient.Get(ctx, crKey, &mmv2alpha1.MattermostPlugin{})
+	assert.True(t, k8sErrors.IsNotFound(err), "Console-managed CR must be deleted when removed/disabled in Core")
+}
+
+func TestDesiredStateSyncerAllowConsoleInstallsFalse(t *testing.T) {
+	scheme := newTestScheme(t)
+	mm, caSecret, caBundle := setupSyncerTestFixtures(t)
+	k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(mm, caSecret).Build()
+
+	var calls atomic.Int32
+	srv := newMockMTLSCoreServer(t, caBundle, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		_ = json.NewEncoder(w).Encode(DesiredPluginsResponse{
+			Plugins: []DesiredPlugin{
+				{
+					PluginID:     "com.mattermost.demo",
+					BundleURL:    "https://mm-core-gateway.mattermost.svc:8444/v2/operator/bundles/demo.tar.gz",
+					BundleSHA256: strings.Repeat("a", 64),
+				},
+			},
+		})
+	}))
+
+	cfg := mmv2alpha1.DefaultDesiredStateSyncerConfig()
+	cfg.AllowConsoleInstalls = false
+	cfg.CoreDesiredStateURL = srv.URL
+	syncer := NewDesiredStateSyncer(k8sClient, logr.Discard(), cfg)
+
+	require.NoError(t, syncer.SyncInstallation(context.Background(), mm))
+	require.NoError(t, syncer.SyncAll(context.Background()))
+	assert.Equal(t, int32(0), calls.Load(), "Syncer must not contact Core when AllowConsoleInstalls is false")
+
+	list := &mmv2alpha1.MattermostPluginList{}
+	require.NoError(t, k8sClient.List(context.Background(), list))
+	assert.Empty(t, list.Items)
+}
+
+func TestDesiredStateSyncerGitOpsPrecedence(t *testing.T) {
+	scheme := newTestScheme(t)
+	mm, caSecret, caBundle := setupSyncerTestFixtures(t)
+
+	// 1. GitOps-labeled CR with a custom metadata.name (not mm-plugin-<slug>).
+	gitopsCR := &mmv2alpha1.MattermostPlugin{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "my-gitops-weave",
+			Namespace: mm.Namespace,
+			Labels: map[string]string{
+				mmv2alpha1.LabelManagedBy: mmv2alpha1.ManagedByGitOps,
+			},
+		},
+		Spec: mmv2alpha1.MattermostPluginSpec{
+			PluginID:      "com.mattermost.weave",
+			MattermostRef: corev1.LocalObjectReference{Name: mm.Name},
+			Runtime:       mmv2alpha1.PluginRuntimeV2,
+			Image:         "ghcr.io/mattermost/weave@sha256:" + strings.Repeat("1", 64),
+			Replicas:      int32Ptr(4),
+		},
+	}
+
+	// 2. Unlabeled manually created CR (must also win over Console and never be pruned).
+	manualCR := &mmv2alpha1.MattermostPlugin{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "manual-github",
+			Namespace: mm.Namespace,
+		},
+		Spec: mmv2alpha1.MattermostPluginSpec{
+			PluginID:      "github",
+			MattermostRef: corev1.LocalObjectReference{Name: mm.Name},
+			Runtime:       mmv2alpha1.PluginRuntimeRunner,
+			Image:         "mattermost/plugin-runner:v10.0.0",
+			Replicas:      int32Ptr(2),
+		},
+	}
+
+	k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(mm, caSecret, gitopsCR, manualCR).Build()
+
+	// Core attempts to overwrite com.mattermost.weave and omits github completely.
+	srv := newMockMTLSCoreServer(t, caBundle, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(DesiredPluginsResponse{
+			Plugins: []DesiredPlugin{
+				{
+					PluginID:     "com.mattermost.weave",
+					BundleURL:    "https://mm-core-gateway.mattermost.svc:8444/v2/operator/bundles/weave-console.tar.gz",
+					BundleSHA256: strings.Repeat("f", 64),
+					Replicas:     1,
+				},
+			},
+		})
+	}))
+
+	cfg := mmv2alpha1.DefaultDesiredStateSyncerConfig()
+	cfg.CoreDesiredStateURL = srv.URL
+	syncer := NewDesiredStateSyncer(k8sClient, logr.Discard(), cfg)
+
+	require.NoError(t, syncer.SyncInstallation(context.Background(), mm))
+
+	// GitOps CR must be untouched and no duplicate console CR created.
+	gotGitOps := &mmv2alpha1.MattermostPlugin{}
+	require.NoError(t, k8sClient.Get(context.Background(), types.NamespacedName{Name: "my-gitops-weave", Namespace: mm.Namespace}, gotGitOps))
+	assert.Equal(t, gitopsCR.Spec.Image, gotGitOps.Spec.Image)
+	assert.Nil(t, gotGitOps.Spec.Bundle)
+	assert.Equal(t, int32(4), *gotGitOps.Spec.Replicas)
+
+	// Manual unlabeled CR must not be deleted even though Core didn't return it.
+	gotManual := &mmv2alpha1.MattermostPlugin{}
+	require.NoError(t, k8sClient.Get(context.Background(), types.NamespacedName{Name: "manual-github", Namespace: mm.Namespace}, gotManual))
+	assert.Equal(t, manualCR.Spec.Image, gotManual.Spec.Image)
+
+	// Total CR count remains exactly 2 (no duplicate CR created for com.mattermost.weave).
+	list := &mmv2alpha1.MattermostPluginList{}
+	require.NoError(t, k8sClient.List(context.Background(), list))
+	assert.Len(t, list.Items, 2)
+}
+
+func TestDesiredStateSyncerFailureSafetyNoOp(t *testing.T) {
+	scheme := newTestScheme(t)
+	mm, caSecret, caBundle := setupSyncerTestFixtures(t)
+
+	existingConsoleCR := &mmv2alpha1.MattermostPlugin{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      mmv2alpha1.ResourceName("com.mattermost.keepme"),
+			Namespace: mm.Namespace,
+			Labels: map[string]string{
+				mmv2alpha1.LabelManagedBy: mmv2alpha1.ManagedByConsole,
+			},
+		},
+		Spec: mmv2alpha1.MattermostPluginSpec{
+			PluginID:      "com.mattermost.keepme",
+			MattermostRef: corev1.LocalObjectReference{Name: mm.Name},
+			Runtime:       mmv2alpha1.PluginRuntimeV2,
+			Bundle: &mmv2alpha1.PluginBundleSource{
+				BundleURL:    "https://mm-core-gateway.mattermost.svc:8444/v2/operator/bundles/keepme.tar.gz",
+				BundleSHA256: strings.Repeat("c", 64),
+			},
+			Replicas: int32Ptr(2),
+		},
+	}
+
+	k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(mm, caSecret, existingConsoleCR).Build()
+	ctx := context.Background()
+
+	// Case 1: Core returns HTTP 500.
+	srv500 := newMockMTLSCoreServer(t, caBundle, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+	}))
+	cfg := mmv2alpha1.DefaultDesiredStateSyncerConfig()
+	cfg.CoreDesiredStateURL = srv500.URL
+	syncer := NewDesiredStateSyncer(k8sClient, logr.Discard(), cfg)
+	assert.Error(t, syncer.SyncInstallation(ctx, mm))
+
+	// Case 2: Core returns malformed JSON.
+	srvBadJSON := newMockMTLSCoreServer(t, caBundle, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("{not-json"))
+	}))
+	syncer.Config.CoreDesiredStateURL = srvBadJSON.URL
+	assert.Error(t, syncer.SyncInstallation(ctx, mm))
+
+	// Case 3: Core unreachable (closed server).
+	srvClosed := newMockMTLSCoreServer(t, caBundle, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	closedURL := srvClosed.URL
+	srvClosed.Close()
+	syncer.Config.CoreDesiredStateURL = closedURL
+	assert.Error(t, syncer.SyncInstallation(ctx, mm))
+
+	// Existing console CR must remain completely untouched after all failure modes.
+	got := &mmv2alpha1.MattermostPlugin{}
+	require.NoError(t, k8sClient.Get(ctx, types.NamespacedName{Name: existingConsoleCR.Name, Namespace: mm.Namespace}, got))
+	assert.Equal(t, int32(2), *got.Spec.Replicas)
+	assert.Equal(t, strings.Repeat("c", 64), got.Spec.Bundle.BundleSHA256)
+}
+
+func TestDesiredStateSyncerPolicyCaps(t *testing.T) {
+	scheme := newTestScheme(t)
+	mm, caSecret, caBundle := setupSyncerTestFixtures(t)
+	k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(mm, caSecret).Build()
+
+	validDigest := strings.Repeat("d", 64)
+	srv := newMockMTLSCoreServer(t, caBundle, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(DesiredPluginsResponse{
+			Plugins: []DesiredPlugin{
+				{
+					// Allowed registry, but replicas/maxReplicas exceed MaxReplicasCap (3).
+					PluginID:    "com.mattermost.allowed",
+					Image:       "ghcr.io/mattermost/plugin-allowed@sha256:" + validDigest,
+					Replicas:    10,
+					MaxReplicas: 25,
+				},
+				{
+					// Disallowed registry: must be rejected without blocking valid plugins.
+					PluginID: "com.evil.untrusted",
+					Image:    "evil.example.com/untrusted/plugin@sha256:" + validDigest,
+					Replicas: 1,
+				},
+				{
+					// Bundle plugin with disallowed LoaderImage override: must be rejected.
+					PluginID:     "com.mattermost.badloader",
+					BundleURL:    "https://mm-core-gateway.mattermost.svc:8444/v2/operator/bundles/bad.tar.gz",
+					BundleSHA256: validDigest,
+					LoaderImage:  "evil.example.com/bad-loader:v1",
+					Replicas:     1,
+				},
+			},
+		})
+	}))
+
+	cfg := mmv2alpha1.DefaultDesiredStateSyncerConfig()
+	cfg.CoreDesiredStateURL = srv.URL
+	cfg.MaxReplicasCap = 3
+	cfg.AllowedImageRegistries = []string{"ghcr.io/mattermost", "registry.corp.internal"}
+	syncer := NewDesiredStateSyncer(k8sClient, logr.Discard(), cfg)
+
+	require.NoError(t, syncer.SyncInstallation(context.Background(), mm))
+
+	// Allowed plugin created with replicas and maxReplicas clamped to MaxReplicasCap=3.
+	allowedKey := types.NamespacedName{Name: mmv2alpha1.ResourceName("com.mattermost.allowed"), Namespace: mm.Namespace}
+	allowedCR := &mmv2alpha1.MattermostPlugin{}
+	require.NoError(t, k8sClient.Get(context.Background(), allowedKey, allowedCR))
+	assert.Equal(t, int32(3), *allowedCR.Spec.Replicas)
+	require.NotNil(t, allowedCR.Spec.MaxReplicas)
+	assert.Equal(t, int32(3), *allowedCR.Spec.MaxReplicas)
+
+	// Disallowed registry plugins must NOT be created.
+	for _, rejectedID := range []string{"com.evil.untrusted", "com.mattermost.badloader"} {
+		err := k8sClient.Get(context.Background(), types.NamespacedName{
+			Name:      mmv2alpha1.ResourceName(rejectedID),
+			Namespace: mm.Namespace,
+		}, &mmv2alpha1.MattermostPlugin{})
+		assert.True(t, k8sErrors.IsNotFound(err), "disallowed plugin %s must not be created", rejectedID)
+	}
+}
+
+func TestIsImageRegistryAllowed(t *testing.T) {
+	assert.True(t, IsImageRegistryAllowed("anything.io/foo:v1", nil))
+	assert.True(t, IsImageRegistryAllowed("ghcr.io/mattermost/plugin@sha256:abc", []string{"ghcr.io/mattermost"}))
+	assert.True(t, IsImageRegistryAllowed("ghcr.io/mattermost/plugin:v1", []string{"ghcr.io"}))
+	assert.True(t, IsImageRegistryAllowed("mattermost/plugin:v1", []string{"docker.io/mattermost"}))
+	assert.True(t, IsImageRegistryAllowed("alpine:3.19", []string{"docker.io"}))
+	assert.False(t, IsImageRegistryAllowed("ghcr.io/otherorg/plugin:v1", []string{"ghcr.io/mattermost"}))
+	assert.False(t, IsImageRegistryAllowed("evil.io/mattermost/plugin:v1", []string{"ghcr.io/mattermost"}))
+}

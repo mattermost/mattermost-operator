@@ -6,12 +6,17 @@ package mattermostplugin
 import (
 	"context"
 	"crypto/x509"
+	"encoding/json"
 	"encoding/pem"
+	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/go-logr/logr"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
@@ -313,4 +318,69 @@ func TestMattermostPluginEnvtestE2E(t *testing.T) {
 		require.NoError(t, pluginres.ValidateDatabaseBudget(sample), "db budget %s", f)
 		require.NoError(t, pluginres.ValidateClosedGuardReplicas(sample), "closed guard %s", f)
 	}
+
+	// 7. Option A DesiredStateSyncer + spec.Bundle loader Deployment E2E against real kube-apiserver.
+	var caSecret corev1.Secret
+	require.NoError(t, k8sClient.Get(ctx, types.NamespacedName{Name: mmv2alpha1.CASecretName(mm.Name), Namespace: ns.Name}, &caSecret))
+	caBundle, err := plugintls.ParseCABundle(caSecret.Data)
+	require.NoError(t, err)
+
+	bundleSHA := strings.Repeat("e", 64)
+	bundleURL := "https://mm-core-gateway.plugin-e2e.svc:8444/v2/operator/bundles/com.mattermost.console-demo"
+	var returnBundle atomic.Bool
+	returnBundle.Store(true)
+	mockCore := newMockMTLSCoreServer(t, caBundle, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if !returnBundle.Load() {
+			_ = json.NewEncoder(w).Encode(DesiredPluginsResponse{Plugins: nil})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(DesiredPluginsResponse{
+			Plugins: []DesiredPlugin{
+				{
+					PluginID:     "com.mattermost.console-demo",
+					BundleURL:    bundleURL,
+					BundleSHA256: bundleSHA,
+					Replicas:     1,
+				},
+			},
+		})
+	}))
+
+	syncCfg := mmv2alpha1.DefaultDesiredStateSyncerConfig()
+	syncCfg.CoreDesiredStateURL = mockCore.URL
+	syncer := NewDesiredStateSyncer(k8sClient, logr.Discard(), syncCfg)
+	require.NoError(t, syncer.SyncInstallation(ctx, mm))
+
+	demoResKey := types.NamespacedName{Name: mmv2alpha1.ResourceName("com.mattermost.console-demo"), Namespace: ns.Name}
+	var demoDep appsv1.Deployment
+	require.Eventually(t, func() bool {
+		return k8sClient.Get(ctx, demoResKey, &demoDep) == nil
+	}, 10*time.Second, 100*time.Millisecond)
+
+	// Verify plugin-v2-loader initContainer, /run/plugin-bundle emptyDir, env vars, and Restricted PodSecurity.
+	require.Len(t, demoDep.Spec.Template.Spec.InitContainers, 1)
+	loaderC := demoDep.Spec.Template.Spec.InitContainers[0]
+	assert.Equal(t, pluginres.LoaderInitContainerName, loaderC.Name)
+	assert.Equal(t, mmv2alpha1.DefaultLoaderImage, loaderC.Image)
+	assert.True(t, *loaderC.SecurityContext.ReadOnlyRootFilesystem)
+	assert.True(t, *loaderC.SecurityContext.RunAsNonRoot)
+	assert.False(t, *demoDep.Spec.Template.Spec.AutomountServiceAccountToken)
+
+	loaderEnv := map[string]string{}
+	for _, e := range loaderC.Env {
+		loaderEnv[e.Name] = e.Value
+	}
+	assert.Equal(t, bundleURL, loaderEnv[pluginres.EnvLoaderBundleURL])
+	assert.Equal(t, bundleSHA, loaderEnv[pluginres.EnvLoaderBundleSHA256])
+
+	// Remove from Core desired state -> console CR deleted, GitOps CRs (github-pilot, weave-v2) untouched.
+	returnBundle.Store(false)
+	require.NoError(t, syncer.SyncInstallation(ctx, mm))
+	require.Eventually(t, func() bool {
+		err := k8sClient.Get(ctx, demoResKey, &mmv2alpha1.MattermostPlugin{})
+		return k8sErrors.IsNotFound(err)
+	}, 10*time.Second, 100*time.Millisecond)
+	require.NoError(t, k8sClient.Get(ctx, types.NamespacedName{Name: githubCR.Name, Namespace: ns.Name}, &mmv2alpha1.MattermostPlugin{}))
+	require.NoError(t, k8sClient.Get(ctx, types.NamespacedName{Name: weaveCR.Name, Namespace: ns.Name}, &mmv2alpha1.MattermostPlugin{}))
 }

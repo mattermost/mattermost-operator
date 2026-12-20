@@ -61,12 +61,18 @@ type Config struct {
 	MaxReconcilingInstallations int           `envconfig:"default=20"`
 	RequeueOnLimitDelay         time.Duration `envconfig:"default=20s"`
 	MaxReconcileConcurrency     int           `envconfig:"default=1"`
+	AllowConsoleInstalls        bool          `envconfig:"default=true"`
+	CoreDesiredStateURL         string        `envconfig:"optional"`
+	DefaultLoaderImage          string        `envconfig:"default=mattermost/plugin-v2-loader:latest"`
+	MaxReplicasCap              int32         `envconfig:"default=0"`
+	AllowedImageRegistries      []string      `envconfig:"optional"`
 }
 
 func (c Config) String() string {
 	return fmt.Sprintf(
-		"MaxReconcilingInstallations=%d RequeueOnLimitDelay=%s MaxReconcileConcurrency=%d",
+		"MaxReconcilingInstallations=%d RequeueOnLimitDelay=%s MaxReconcileConcurrency=%d AllowConsoleInstalls=%t DefaultLoaderImage=%s MaxReplicasCap=%d",
 		c.MaxReconcilingInstallations, c.RequeueOnLimitDelay, c.MaxReconcileConcurrency,
+		c.AllowConsoleInstalls, c.DefaultLoaderImage, c.MaxReplicasCap,
 	)
 }
 
@@ -145,8 +151,29 @@ func main() {
 		logger.Error(err, "Unable to create controller", "controller", "Mattermost")
 		os.Exit(1)
 	}
-	if err = mattermostplugin.NewMattermostPluginReconciler(mgr).SetupWithManager(mgr); err != nil {
+	pluginReconciler := mattermostplugin.NewMattermostPluginReconciler(mgr)
+	pluginReconciler.DefaultLoaderImage = config.DefaultLoaderImage
+	if err = pluginReconciler.SetupWithManager(mgr); err != nil {
 		logger.Error(err, "Unable to create controller", "controller", "MattermostPlugin")
+		os.Exit(1)
+	}
+
+	syncerCfg := mmv2alpha1.DesiredStateSyncerConfig{
+		AllowConsoleInstalls:   config.AllowConsoleInstalls,
+		CoreDesiredStateURL:    config.CoreDesiredStateURL,
+		DefaultLoaderImage:     config.DefaultLoaderImage,
+		MaxReplicasCap:         config.MaxReplicasCap,
+		AllowedImageRegistries: config.AllowedImageRegistries,
+		SyncInterval:           mmv2alpha1.DefaultDesiredStateSyncInterval,
+		RequestTimeout:         mmv2alpha1.DefaultDesiredStateRequestTimeout,
+	}
+	syncer := mattermostplugin.NewDesiredStateSyncer(
+		mgr.GetClient(),
+		ctrl.Log.WithName("controllers").WithName("DesiredStateSyncer"),
+		syncerCfg,
+	)
+	if err = mgr.Add(syncer); err != nil {
+		logger.Error(err, "Unable to register DesiredStateSyncer")
 		os.Exit(1)
 	}
 
