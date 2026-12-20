@@ -271,3 +271,88 @@ func TestBuildDeploymentMultiDSNAndCredentialHelperSidecar(t *testing.T) {
 	}
 	assert.True(t, foundMemVol, "Credential helper must use in-memory emptyDir for DB DSN files")
 }
+
+func TestBuildPluginDeploymentWithBundleLoader(t *testing.T) {
+	bundleSHA := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	bundleURL := "https://mm-core-gateway.mattermost.svc:8444/v2/operator/bundles/com.mattermost.demo"
+
+	p := samplePlugin("com.mattermost.demo")
+	p.Spec.Runtime = mmv2alpha1.PluginRuntimeV2
+	p.Spec.Image = ""
+	p.Spec.Bundle = &mmv2alpha1.PluginBundleSource{
+		BundleURL:    bundleURL,
+		BundleSHA256: bundleSHA,
+	}
+
+	tlsSecret := mmv2alpha1.TLSSecretName(p.Spec.PluginID)
+	dep := BuildPluginDeployment(p, tlsSecret, "", "registry.example.com/plugin-v2-loader:v2.1.0")
+
+	podSpec := dep.Spec.Template.Spec
+	require.NotNil(t, podSpec.AutomountServiceAccountToken)
+	assert.False(t, *podSpec.AutomountServiceAccountToken)
+	require.NotNil(t, podSpec.SecurityContext)
+	assert.True(t, *podSpec.SecurityContext.RunAsNonRoot)
+	assert.Equal(t, corev1.SeccompProfileTypeRuntimeDefault, podSpec.SecurityContext.SeccompProfile.Type)
+
+	// Verify plugin-v2-loader initContainer.
+	require.Len(t, podSpec.InitContainers, 1)
+	initC := podSpec.InitContainers[0]
+	assert.Equal(t, LoaderInitContainerName, initC.Name)
+	assert.Equal(t, "registry.example.com/plugin-v2-loader:v2.1.0", initC.Image)
+
+	initEnv := map[string]string{}
+	for _, e := range initC.Env {
+		initEnv[e.Name] = e.Value
+	}
+	assert.Equal(t, bundleURL, initEnv[EnvLoaderBundleURL])
+	assert.Equal(t, bundleSHA, initEnv[EnvLoaderBundleSHA256])
+	assert.Equal(t, MountPathTLS, initEnv[EnvPluginTLSDir])
+	assert.Equal(t, MountPathPluginBundle, initEnv[EnvPluginBundleUnpack])
+
+	// Verify Restricted PodSecurity on initContainer.
+	require.NotNil(t, initC.SecurityContext)
+	assert.True(t, *initC.SecurityContext.RunAsNonRoot)
+	assert.True(t, *initC.SecurityContext.ReadOnlyRootFilesystem)
+	assert.False(t, *initC.SecurityContext.AllowPrivilegeEscalation)
+	assert.Equal(t, []corev1.Capability{"ALL"}, initC.SecurityContext.Capabilities.Drop)
+	assert.Equal(t, corev1.SeccompProfileTypeRuntimeDefault, initC.SecurityContext.SeccompProfile.Type)
+
+	// Verify initContainer mounts: TLS (readOnly: true) and /run/plugin-bundle (RW).
+	initMounts := map[string]corev1.VolumeMount{}
+	for _, m := range initC.VolumeMounts {
+		initMounts[m.Name] = m
+	}
+	require.Contains(t, initMounts, "tls")
+	assert.Equal(t, MountPathTLS, initMounts["tls"].MountPath)
+	assert.True(t, initMounts["tls"].ReadOnly)
+	require.Contains(t, initMounts, PluginBundleVolumeName)
+	assert.Equal(t, MountPathPluginBundle, initMounts[PluginBundleVolumeName].MountPath)
+	assert.False(t, initMounts[PluginBundleVolumeName].ReadOnly)
+
+	// Verify /run/plugin-bundle emptyDir volume exists.
+	foundBundleVol := false
+	for _, v := range podSpec.Volumes {
+		if v.Name == PluginBundleVolumeName && v.EmptyDir != nil {
+			foundBundleVol = true
+		}
+	}
+	assert.True(t, foundBundleVol, "Deployment must declare plugin-bundle emptyDir volume")
+
+	// Verify main container mounts /run/plugin-bundle readOnly and falls back to loader image when spec.image is empty.
+	require.Len(t, podSpec.Containers, 1)
+	mainC := podSpec.Containers[0]
+	assert.Equal(t, "registry.example.com/plugin-v2-loader:v2.1.0", mainC.Image)
+	assert.True(t, *mainC.SecurityContext.ReadOnlyRootFilesystem)
+	foundMainBundleMount := false
+	for _, m := range mainC.VolumeMounts {
+		if m.Name == PluginBundleVolumeName && m.MountPath == MountPathPluginBundle && m.ReadOnly {
+			foundMainBundleMount = true
+		}
+	}
+	assert.True(t, foundMainBundleMount, "Main container must mount /run/plugin-bundle read-only")
+
+	// Verify per-CR LoaderImage override takes precedence over defaultLoaderImage.
+	p.Spec.Bundle.LoaderImage = "custom.registry.io/my-loader:v9"
+	depOverride := BuildPluginDeployment(p, tlsSecret, "", "registry.example.com/plugin-v2-loader:v2.1.0")
+	assert.Equal(t, "custom.registry.io/my-loader:v9", depOverride.Spec.Template.Spec.InitContainers[0].Image)
+}

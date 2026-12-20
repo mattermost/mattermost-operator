@@ -31,6 +31,27 @@ func TestValidateDigestPinned(t *testing.T) {
 	p.Spec.Runtime = mmv2alpha1.PluginRuntimeRunner
 	p.Spec.Image = "mattermost/plugin-runner:v10.0.0"
 	assert.NoError(t, ValidateDigestPinned(p))
+
+	// Neither image nor bundle must be rejected.
+	p.Spec.Runtime = mmv2alpha1.PluginRuntimeV2
+	p.Spec.Image = ""
+	p.Spec.Bundle = nil
+	assert.Error(t, ValidateDigestPinned(p))
+
+	// Valid spec.bundle satisfies Mode 4 source pinning without spec.image.
+	p.Spec.Bundle = &mmv2alpha1.PluginBundleSource{
+		BundleURL:    "https://mm-core-gateway.mattermost.svc:8444/v2/operator/bundles/demo",
+		BundleSHA256: strings.Repeat("a", 64),
+	}
+	assert.NoError(t, ValidateDigestPinned(p))
+
+	// Invalid bundle SHA256 or empty URL must be rejected.
+	p.Spec.Bundle.BundleSHA256 = "not-a-sha256"
+	assert.Error(t, ValidateDigestPinned(p))
+
+	p.Spec.Bundle.BundleSHA256 = strings.Repeat("a", 64)
+	p.Spec.Bundle.BundleURL = ""
+	assert.Error(t, ValidateDigestPinned(p))
 }
 
 func TestValidateConsent(t *testing.T) {

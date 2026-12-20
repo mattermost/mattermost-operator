@@ -33,7 +33,26 @@ var (
 
 // ValidateDigestPinned enforces @sha256: digest pinning on Mode 4 (runtime: v2) OCI images
 // per Plugin v2 §3.4 & §4.2, unless spec.allowUnpinnedImage is explicitly set for dev.
+// When spec.bundle is configured, it validates BundleURL and 64-hex BundleSHA256 instead.
 func ValidateDigestPinned(p *mmv2alpha1.MattermostPlugin) error {
+	if p.Spec.Bundle != nil {
+		if strings.TrimSpace(p.Spec.Bundle.BundleURL) == "" {
+			return fmt.Errorf("spec.bundle.bundleURL must not be empty")
+		}
+		if !sha256HexRe.MatchString(p.Spec.Bundle.BundleSHA256) {
+			return fmt.Errorf("spec.bundle.bundleSHA256 %q must be a 64-character lowercase hex SHA-256 digest", p.Spec.Bundle.BundleSHA256)
+		}
+		if p.Spec.Image != "" && p.EffectiveRuntime() == mmv2alpha1.PluginRuntimeV2 && !p.Spec.AllowUnpinnedImage {
+			if !sha256DigestRe.MatchString(p.Spec.Image) {
+				return fmt.Errorf("mode 4 (runtime: v2) image %q must be digest-pinned with @sha256:<64-hex>", p.Spec.Image)
+			}
+		}
+		return nil
+	}
+
+	if strings.TrimSpace(p.Spec.Image) == "" {
+		return fmt.Errorf("either spec.image or spec.bundle must be specified")
+	}
 	if p.EffectiveRuntime() != mmv2alpha1.PluginRuntimeV2 || p.Spec.AllowUnpinnedImage {
 		return nil
 	}

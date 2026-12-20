@@ -43,7 +43,11 @@ func BuildOnInstallJob(p *mmv2alpha1.MattermostPlugin, tlsSecretName, dbSecretNa
 	}
 	c.Env = append(c.Env, corev1.EnvVar{Name: EnvPluginLifecycleHook, Value: "on_install"})
 
-	sum := sha256.Sum256([]byte(p.Spec.Image + "|" + p.Spec.OnInstall.Revision))
+	bundleHash := ""
+	if p.Spec.Bundle != nil {
+		bundleHash = p.Spec.Bundle.BundleSHA256
+	}
+	sum := sha256.Sum256([]byte(p.Spec.Image + "|" + bundleHash + "|" + p.Spec.OnInstall.Revision))
 	hashSuffix := hex.EncodeToString(sum[:4])
 	jobName := fmt.Sprintf("%s-install-%s", mmv2alpha1.ResourceName(p.Spec.PluginID), hashSuffix)
 

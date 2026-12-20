@@ -38,8 +38,16 @@ func BuildServiceAccount(p *mmv2alpha1.MattermostPlugin) *corev1.ServiceAccount 
 }
 
 // BuildDeployment constructs the Mode 2 (plugin-runner) or Mode 4 (v2 standalone) Deployment
-// conforming to Plugin v2 §1, §4.2, and §4.3.
+// conforming to Plugin v2 §1, §4.2, and §4.3, using the default loader image for Bundle sources.
 func BuildDeployment(p *mmv2alpha1.MattermostPlugin, tlsSecretName, dbSecretName string) *appsv1.Deployment {
+	return BuildPluginDeployment(p, tlsSecretName, dbSecretName, mmv2alpha1.DefaultLoaderImage)
+}
+
+// BuildPluginDeployment constructs the Mode 2 (plugin-runner) or Mode 4 (v2 standalone) Deployment
+// conforming to Plugin v2 §1, §4.2, and §4.3. When spec.bundle is set, it injects the
+// plugin-v2-loader initContainer and /run/plugin-bundle emptyDir volume while preserving
+// Restricted PodSecurity compliance.
+func BuildPluginDeployment(p *mmv2alpha1.MattermostPlugin, tlsSecretName, dbSecretName, defaultLoaderImage string) *appsv1.Deployment {
 	resName := mmv2alpha1.ResourceName(p.Spec.PluginID)
 	labels := ResourceLabels(p)
 	selector := SelectorLabels(p)
@@ -123,6 +131,70 @@ func BuildDeployment(p *mmv2alpha1.MattermostPlugin, tlsSecretName, dbSecretName
 			MountPath: MountPathBundle,
 		})
 		env = append(env, corev1.EnvVar{Name: EnvPluginBundleUnpack, Value: MountPathBundle})
+	}
+
+	// System Console .tar.gz bundle source: attach plugin-v2-loader initContainer + /run/plugin-bundle emptyDir.
+	var initContainers []corev1.Container
+	containerImage := p.Spec.Image
+	if p.Spec.Bundle != nil {
+		loaderImage := p.Spec.Bundle.LoaderImage
+		if loaderImage == "" {
+			loaderImage = defaultLoaderImage
+		}
+		if loaderImage == "" {
+			loaderImage = mmv2alpha1.DefaultLoaderImage
+		}
+		if containerImage == "" {
+			containerImage = loaderImage
+		}
+
+		pluginBundleSizeLimit := resource.MustParse("256Mi")
+		volumes = append(volumes, corev1.Volume{
+			Name: PluginBundleVolumeName,
+			VolumeSource: corev1.VolumeSource{
+				EmptyDir: &corev1.EmptyDirVolumeSource{
+					SizeLimit: &pluginBundleSizeLimit,
+				},
+			},
+		})
+		mounts = append(mounts, corev1.VolumeMount{
+			Name:      PluginBundleVolumeName,
+			MountPath: MountPathPluginBundle,
+			ReadOnly:  true,
+		})
+		if p.EffectiveRuntime() != mmv2alpha1.PluginRuntimeRunner {
+			env = append(env, corev1.EnvVar{Name: EnvPluginBundleUnpack, Value: MountPathPluginBundle})
+		}
+
+		initContainers = append(initContainers, corev1.Container{
+			Name:            LoaderInitContainerName,
+			Image:           loaderImage,
+			ImagePullPolicy: p.Spec.ImagePullPolicy,
+			Env: []corev1.EnvVar{
+				{Name: EnvLoaderBundleURL, Value: p.Spec.Bundle.BundleURL},
+				{Name: EnvLoaderBundleSHA256, Value: p.Spec.Bundle.BundleSHA256},
+				{Name: EnvPluginTLSDir, Value: MountPathTLS},
+				{Name: EnvPluginBundleUnpack, Value: MountPathPluginBundle},
+			},
+			VolumeMounts: []corev1.VolumeMount{
+				{Name: "tls", MountPath: MountPathTLS, ReadOnly: true},
+				{Name: PluginBundleVolumeName, MountPath: MountPathPluginBundle, ReadOnly: false},
+				{Name: "tmp", MountPath: MountPathTmp},
+			},
+			SecurityContext: &corev1.SecurityContext{
+				RunAsNonRoot:             &runAsNonRoot,
+				RunAsUser:                &uid,
+				RunAsGroup:               &gid,
+				ReadOnlyRootFilesystem:   &readOnlyRootFS,
+				AllowPrivilegeEscalation: &allowPrivEsc,
+				Capabilities: &corev1.Capabilities{
+					Drop: []corev1.Capability{"ALL"},
+				},
+				SeccompProfile: &corev1.SeccompProfile{
+					Type: corev1.SeccompProfileTypeRuntimeDefault,
+				},
+			},
+		})
 	}
 
 	// Only attach DB DSN env var and mount when the plugin actually requires database access.
@@ -267,7 +339,7 @@ func BuildDeployment(p *mmv2alpha1.MattermostPlugin, tlsSecretName, dbSecretName
 
 	container := corev1.Container{
 		Name:            "plugin",
-		Image:           p.Spec.Image,
+		Image:           containerImage,
 		ImagePullPolicy: p.Spec.ImagePullPolicy,
 		Ports: []corev1.ContainerPort{
 			{Name: "mtls", ContainerPort: PortMTLS, Protocol: corev1.ProtocolTCP},
@@ -360,8 +432,9 @@ func BuildDeployment(p *mmv2alpha1.MattermostPlugin, tlsSecretName, dbSecretName
 							Type: corev1.SeccompProfileTypeRuntimeDefault,
 						},
 					},
-					Containers: append([]corev1.Container{container}, sidecars...),
-					Volumes:    volumes,
+					InitContainers: initContainers,
+					Containers:     append([]corev1.Container{container}, sidecars...),
+					Volumes:        volumes,
 				},
 			},
 		},
