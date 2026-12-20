@@ -200,8 +200,14 @@ func TestBuildRegistryConfigMap(t *testing.T) {
 	var doc RegistryDocument
 	require.NoError(t, yaml.Unmarshal([]byte(cm.Data[RegistryYAMLKey]), &doc))
 	require.Len(t, doc.Plugins, 2)
-	// Deterministically sorted by pluginID.
+	// Deterministically sorted by pluginID and aligned with Core's snake_case registry.yaml schema.
+	assert.Contains(t, cm.Data[RegistryYAMLKey], "plugin_id: github")
+	assert.Contains(t, cm.Data[RegistryYAMLKey], "namespace: mattermost")
+	assert.Contains(t, cm.Data[RegistryYAMLKey], "service_name: ")
+	assert.Contains(t, cm.Data[RegistryYAMLKey], "static_filters:")
+	assert.Contains(t, cm.Data[RegistryYAMLKey], "message_contains:")
 	assert.Equal(t, "github", doc.Plugins[0].PluginID)
+	assert.Equal(t, "mattermost", doc.Plugins[0].Namespace)
 	assert.Equal(t, []string{"github.com/"}, doc.Plugins[0].StaticFilters["MessageWillBePosted"].MessageContains)
 	assert.Equal(t, "jira", doc.Plugins[1].PluginID)
 }

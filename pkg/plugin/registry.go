@@ -20,22 +20,31 @@ const (
 	RegistryYAMLKey = "registry.yaml"
 )
 
+// RegistryStaticFilter matches Core's snake_case StaticFilter schema in registry.yaml.
+type RegistryStaticFilter struct {
+	MessageContains []string `json:"message_contains,omitempty"`
+	ChannelTypes    []string `json:"channel_types,omitempty"`
+	PostTypes       []string `json:"post_types,omitempty"`
+}
+
 // RegistryEntry matches Core's PluginRegistry schema so both Operator CR and CRD-free
 // static ConfigMap paths consume the identical registry.yaml representation.
 type RegistryEntry struct {
-	PluginID                           string                                   `json:"pluginId"`
-	DNSSlug                            string                                   `json:"dnsSlug"`
-	PGSlug                             string                                   `json:"pgSlug"`
-	Placement                          mmv2alpha1.PluginPlacement               `json:"placement"`
-	SkipDeactivateOnPlacementMigration bool                                     `json:"skipDeactivateOnPlacementMigration,omitempty"`
-	Runtime                            mmv2alpha1.PluginRuntime                 `json:"runtime"`
-	Service                            string                                   `json:"service"`
-	Port                               int32                                    `json:"port"`
-	SAN                                string                                   `json:"san"`
-	ConfigSource                       mmv2alpha1.PluginConfigSource            `json:"configSource"`
-	ApprovedPermissionsSha256          string                                   `json:"approvedPermissionsSha256,omitempty"`
-	AcknowledgedCapabilities           []string                                 `json:"acknowledgedCapabilities,omitempty"`
-	StaticFilters                      map[string]mmv2alpha1.PluginStaticFilter `json:"staticFilters,omitempty"`
+	PluginID                           string                          `json:"plugin_id"`
+	Namespace                          string                          `json:"namespace,omitempty"`
+	DNSSlug                            string                          `json:"dns_slug"`
+	PGSlug                             string                          `json:"pg_slug"`
+	Placement                          mmv2alpha1.PluginPlacement      `json:"placement"`
+	SkipDeactivateOnPlacementMigration bool                            `json:"skip_deactivate_on_placement_migration,omitempty"`
+	Runtime                            mmv2alpha1.PluginRuntime        `json:"runtime"`
+	ServiceName                        string                          `json:"service_name"`
+	Port                               int32                           `json:"port"`
+	SAN                                string                          `json:"san"`
+	ConfigSource                       mmv2alpha1.PluginConfigSource   `json:"config_source"`
+	ConsentApproved                    bool                            `json:"consent_approved,omitempty"`
+	ApprovedPermissionsSha256          string                          `json:"approved_permissions_sha256,omitempty"`
+	AcknowledgedCapabilities           []string                        `json:"acknowledged_capabilities,omitempty"`
+	StaticFilters                      map[string]RegistryStaticFilter `json:"static_filters,omitempty"`
 }
 
 // RegistryDocument is the top-level structure rendered into registry.yaml.
@@ -63,20 +72,33 @@ func BuildRegistryConfigMap(mm *mmv1beta.Mattermost, plugins []mmv2alpha1.Matter
 			placement = p.Status.Cutover.ActivePlacement
 			skipDeactivate = p.Status.Cutover.SkipDeactivateOnPlacementMigration
 		}
+		var staticFilters map[string]RegistryStaticFilter
+		if len(p.Spec.StaticFilters) > 0 {
+			staticFilters = make(map[string]RegistryStaticFilter, len(p.Spec.StaticFilters))
+			for hook, f := range p.Spec.StaticFilters {
+				staticFilters[hook] = RegistryStaticFilter{
+					MessageContains: append([]string(nil), f.MessageContains...),
+					ChannelTypes:    append([]string(nil), f.ChannelTypes...),
+					PostTypes:       append([]string(nil), f.PostTypes...),
+				}
+			}
+		}
 		entries = append(entries, RegistryEntry{
 			PluginID:                           p.Spec.PluginID,
+			Namespace:                          p.Namespace,
 			DNSSlug:                            mmv2alpha1.DNSSlug(p.Spec.PluginID),
 			PGSlug:                             mmv2alpha1.PGSlug(p.Spec.PluginID),
 			Placement:                          placement,
 			SkipDeactivateOnPlacementMigration: skipDeactivate,
 			Runtime:                            p.EffectiveRuntime(),
-			Service:                            fmt.Sprintf("%s.%s.svc", mmv2alpha1.ResourceName(p.Spec.PluginID), p.Namespace),
+			ServiceName:                        fmt.Sprintf("%s.%s.svc", mmv2alpha1.ResourceName(p.Spec.PluginID), p.Namespace),
 			Port:                               PortMTLS,
 			SAN:                                mmv2alpha1.PluginSAN(p.Spec.PluginID, p.Namespace),
 			ConfigSource:                       configSource,
+			ConsentApproved:                    p.Status.State != mmv2alpha1.PluginStateApprovalRequired,
 			ApprovedPermissionsSha256:          p.Spec.PermissionsSHA256,
 			AcknowledgedCapabilities:           append([]string(nil), p.Spec.AcknowledgedCapabilities...),
-			StaticFilters:                      p.Spec.StaticFilters,
+			StaticFilters:                      staticFilters,
 		})
 	}
 
