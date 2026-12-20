@@ -32,14 +32,15 @@ import (
 )
 
 const (
-	ConditionReady            = "Ready"
-	ConditionVersionSkew      = "VersionSkew"
-	ConditionApprovalRequired = "ApprovalRequired"
-	ConditionPreflightFailed  = "PreflightFailed"
-	ConditionSharedRoleWarn   = "SharedRoleWarning"
-	ConditionRotationStalled  = "RotationStalled"
-	ConditionTLSReady         = "TLSReady"
-	ConditionDBReady          = "DatabaseReady"
+	ConditionReady                      = "Ready"
+	ConditionVersionSkew                = "VersionSkew"
+	ConditionApprovalRequired           = "ApprovalRequired"
+	ConditionPrivilegedApprovalRequired = "PrivilegedApprovalRequired"
+	ConditionPreflightFailed            = "PreflightFailed"
+	ConditionSharedRoleWarn             = "SharedRoleWarning"
+	ConditionRotationStalled            = "RotationStalled"
+	ConditionTLSReady                   = "TLSReady"
+	ConditionDBReady                    = "DatabaseReady"
 
 	requeueNotReady = 10 * time.Second
 )
@@ -166,6 +167,21 @@ func (r *MattermostPluginReconciler) Reconcile(ctx context.Context, req ctrl.Req
 		return ctrl.Result{}, nil
 	}
 	r.setCondition(p, ConditionPreflightFailed, metav1.ConditionFalse, "PreflightPassed", "Preflight checks passed")
+
+	// Enforce explicit admin approval for privileged DB tier (read/write access to all Core tables).
+	if p.EffectiveDatabaseTier() == mmv2alpha1.DatabaseTierPrivileged && !p.Spec.PrivilegedApproved {
+		msg := "Plugin requests privileged database tier (can read and write all Core tables); set spec.privilegedApproved=true after explicit admin approval to deploy"
+		reqLogger.Info("Blocking privileged plugin rollout pending explicit privilegedApproved acknowledgement", "pluginID", p.Spec.PluginID)
+		p.Status.State = mmv2alpha1.PluginStateApprovalRequired
+		r.setCondition(p, ConditionPrivilegedApprovalRequired, metav1.ConditionTrue, "PrivilegedApprovalRequired", msg)
+		r.setCondition(p, ConditionApprovalRequired, metav1.ConditionTrue, "PrivilegedApprovalRequired", msg)
+		r.setCondition(p, ConditionReady, metav1.ConditionFalse, "PrivilegedApprovalRequired", msg)
+		if updateErr := r.Status().Update(ctx, p); updateErr != nil {
+			return ctrl.Result{}, updateErr
+		}
+		return ctrl.Result{}, nil
+	}
+	r.setCondition(p, ConditionPrivilegedApprovalRequired, metav1.ConditionFalse, "PrivilegedApprovedOrNotRequired", "Privileged database approval satisfied or not required")
 
 	// Enforce GitOps approval and Critical capability acknowledgements (leaves existing Deployment running).
 	if consentReason := pluginres.ValidateConsent(p); consentReason != "" {

@@ -25,10 +25,13 @@ import (
 	"github.com/go-logr/logr"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	k8sErrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	mmv1beta "github.com/mattermost/mattermost-operator/apis/mattermost/v1beta1"
@@ -422,4 +425,81 @@ func TestIsImageRegistryAllowed(t *testing.T) {
 	assert.True(t, IsImageRegistryAllowed("alpine:3.19", []string{"docker.io"}))
 	assert.False(t, IsImageRegistryAllowed("ghcr.io/otherorg/plugin:v1", []string{"ghcr.io/mattermost"}))
 	assert.False(t, IsImageRegistryAllowed("evil.io/mattermost/plugin:v1", []string{"ghcr.io/mattermost"}))
+}
+
+func TestPrivilegedDBTierApprovalEnforcement(t *testing.T) {
+	scheme := newTestScheme(t)
+	mm, caSecret, caBundle := setupSyncerTestFixtures(t)
+	k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&mmv2alpha1.MattermostPlugin{}).WithObjects(mm, caSecret).Build()
+
+	sha := strings.Repeat("a", 64)
+	var approved atomic.Bool
+	srv := newMockMTLSCoreServer(t, caBundle, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(DesiredPluginsResponse{
+			Plugins: []DesiredPlugin{
+				{
+					PluginID:           "com.mattermost.priv",
+					BundleURL:          "https://mm-core-gateway.mattermost.svc:8444/v2/operator/bundles/priv.tar.gz",
+					BundleSHA256:       sha,
+					DatabaseTier:       mmv2alpha1.DatabaseTierPrivileged,
+					PrivilegedApproved: approved.Load(),
+					Replicas:           1,
+				},
+			},
+		})
+	}))
+
+	cfg := mmv2alpha1.DefaultDesiredStateSyncerConfig()
+	cfg.CoreDesiredStateURL = srv.URL
+	syncer := NewDesiredStateSyncer(k8sClient, logr.Discard(), cfg)
+
+	reconciler := &MattermostPluginReconciler{
+		Client:             k8sClient,
+		Log:                logr.Discard(),
+		Scheme:             scheme,
+		DefaultLoaderImage: mmv2alpha1.DefaultLoaderImage,
+	}
+
+	ctx := context.Background()
+	crName := mmv2alpha1.ResourceName("com.mattermost.priv")
+	crKey := types.NamespacedName{Name: crName, Namespace: mm.Namespace}
+
+	// 1. Syncer never auto-approves privileged_approved=false; reconciler refuses to deploy pods.
+	require.NoError(t, syncer.SyncInstallation(ctx, mm))
+	cr := &mmv2alpha1.MattermostPlugin{}
+	require.NoError(t, k8sClient.Get(ctx, crKey, cr))
+	assert.Equal(t, mmv2alpha1.DatabaseTierPrivileged, cr.Spec.Database.Tier)
+	assert.False(t, cr.Spec.PrivilegedApproved, "Syncer must never auto-approve privileged plugins")
+
+	_, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: crKey})
+	require.NoError(t, err)
+	require.NoError(t, k8sClient.Get(ctx, crKey, cr))
+	assert.Equal(t, mmv2alpha1.PluginStateApprovalRequired, cr.Status.State)
+
+	privCond := meta.FindStatusCondition(cr.Status.Conditions, ConditionPrivilegedApprovalRequired)
+	require.NotNil(t, privCond)
+	assert.Equal(t, metav1.ConditionTrue, privCond.Status)
+	assert.Contains(t, privCond.Message, "read and write all Core tables")
+
+	// No Deployment must be created while unapproved.
+	err = k8sClient.Get(ctx, crKey, &appsv1.Deployment{})
+	assert.True(t, k8sErrors.IsNotFound(err), "Unapproved privileged plugin must not deploy pods")
+
+	// 2. Explicit admin approval in Core -> syncer propagates privilegedApproved=true -> Deployment created.
+	approved.Store(true)
+	require.NoError(t, syncer.SyncInstallation(ctx, mm))
+	require.NoError(t, k8sClient.Get(ctx, crKey, cr))
+	assert.True(t, cr.Spec.PrivilegedApproved)
+
+	_, err = reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: crKey})
+	require.NoError(t, err)
+	require.NoError(t, k8sClient.Get(ctx, crKey, cr))
+	privCond = meta.FindStatusCondition(cr.Status.Conditions, ConditionPrivilegedApprovalRequired)
+	require.NotNil(t, privCond)
+	assert.Equal(t, metav1.ConditionFalse, privCond.Status)
+
+	dep := &appsv1.Deployment{}
+	require.NoError(t, k8sClient.Get(ctx, crKey, dep))
+	assert.Equal(t, int32(1), *dep.Spec.Replicas)
 }

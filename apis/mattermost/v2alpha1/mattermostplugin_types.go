@@ -40,7 +40,7 @@ const (
 )
 
 // PluginDatabaseTier selects the v2 database access tier.
-// +kubebuilder:validation:Enum=none;own_tables;compliance_views;all_tables
+// +kubebuilder:validation:Enum=none;own_tables;compliance_views;all_tables;privileged
 type PluginDatabaseTier string
 
 const (
@@ -48,6 +48,8 @@ const (
 	PluginDatabaseTierOwnTables       PluginDatabaseTier = "own_tables"
 	PluginDatabaseTierComplianceViews PluginDatabaseTier = "compliance_views"
 	PluginDatabaseTierAllTables       PluginDatabaseTier = "all_tables"
+	DatabaseTierPrivileged            PluginDatabaseTier = "privileged"
+	PluginDatabaseTierPrivileged      PluginDatabaseTier = DatabaseTierPrivileged
 )
 
 // PluginPoolerMode selects the database connection pooler mode.
@@ -512,6 +514,11 @@ type MattermostPluginSpec struct {
 	// AcknowledgedCapabilities lists explicitly acknowledged Elevated/Critical capabilities.
 	// +optional
 	AcknowledgedCapabilities []string `json:"acknowledgedCapabilities,omitempty"`
+
+	// PrivilegedApproved explicitly acknowledges that a plugin requesting database.tier="privileged"
+	// can read and write all Core database tables. Must be true before the Operator deploys pods.
+	// +optional
+	PrivilegedApproved bool `json:"privilegedApproved,omitempty"`
 
 	// StaticFilters declares CR-level static hook filters (e.g. MessageWillBePosted message_contains).
 	// +optional

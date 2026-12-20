@@ -55,6 +55,7 @@ type DesiredPlugin struct {
 	PermissionsSHA256        string                        `json:"permissions_sha256,omitempty"`
 	AcknowledgedCapabilities []string                      `json:"acknowledged_capabilities,omitempty"`
 	DatabaseTier             mmv2alpha1.PluginDatabaseTier `json:"database_tier,omitempty"`
+	PrivilegedApproved       bool                          `json:"privileged_approved,omitempty"`
 	Enabled                  *bool                         `json:"enabled,omitempty"`
 }
 
@@ -336,6 +337,7 @@ func (s *DesiredStateSyncer) buildDesiredSpec(mm *mmv1beta.Mattermost, dp Desire
 		ConfigSource:             mmv2alpha1.PluginConfigSourceConsole,
 		PermissionsSHA256:        dp.PermissionsSHA256,
 		AcknowledgedCapabilities: dp.AcknowledgedCapabilities,
+		PrivilegedApproved:       dp.PrivilegedApproved,
 		Database: mmv2alpha1.PluginDatabaseSpec{
 			Tier: dbTier,
 		},

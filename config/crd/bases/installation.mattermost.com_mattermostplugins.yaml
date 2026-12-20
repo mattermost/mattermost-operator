@@ -700,6 +700,7 @@ spec:
                     - own_tables
                     - compliance_views
                     - all_tables
+                    - privileged
                     type: string
                 type: object
               env:
@@ -1419,6 +1420,11 @@ spec:
                   (e.g. "github", "com.mattermost.weave").
                 minLength: 1
                 type: string
+              privilegedApproved:
+                description: |-
+                  PrivilegedApproved explicitly acknowledges that a plugin requesting database.tier="privileged"
+                  can read and write all Core database tables. Must be true before the Operator deploys pods.
+                type: boolean
               proxy:
                 description: Proxy configures deployment-time HTTP_PROXY/HTTPS_PROXY/NO_PROXY
                   env vars.

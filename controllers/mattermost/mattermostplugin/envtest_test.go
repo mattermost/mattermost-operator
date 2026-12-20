@@ -383,4 +383,42 @@ func TestMattermostPluginEnvtestE2E(t *testing.T) {
 	}, 10*time.Second, 100*time.Millisecond)
 	require.NoError(t, k8sClient.Get(ctx, types.NamespacedName{Name: githubCR.Name, Namespace: ns.Name}, &mmv2alpha1.MattermostPlugin{}))
 	require.NoError(t, k8sClient.Get(ctx, types.NamespacedName{Name: weaveCR.Name, Namespace: ns.Name}, &mmv2alpha1.MattermostPlugin{}))
+
+	// 8. Privileged DB tier blocks Deployment until spec.privilegedApproved=true.
+	privCR := &mmv2alpha1.MattermostPlugin{
+		ObjectMeta: metav1.ObjectMeta{Name: "priv-e2e", Namespace: ns.Name},
+		Spec: mmv2alpha1.MattermostPluginSpec{
+			PluginID:      "com.mattermost.priv-e2e",
+			MattermostRef: corev1.LocalObjectReference{Name: mm.Name},
+			Placement:     mmv2alpha1.PluginPlacementRemote,
+			Runtime:       mmv2alpha1.PluginRuntimeV2,
+			ConfigSource:  mmv2alpha1.PluginConfigSourceConsole,
+			Bundle: &mmv2alpha1.PluginBundleSource{
+				BundleURL:    "https://mm-core-gateway.plugin-e2e.svc:8444/v2/operator/bundles/priv-e2e",
+				BundleSHA256: bundleSHA,
+			},
+			Database: mmv2alpha1.PluginDatabaseSpec{
+				Tier: mmv2alpha1.DatabaseTierPrivileged,
+			},
+		},
+	}
+	require.NoError(t, k8sClient.Create(ctx, privCR))
+
+	privResKey := types.NamespacedName{Name: mmv2alpha1.ResourceName("com.mattermost.priv-e2e"), Namespace: ns.Name}
+	require.Eventually(t, func() bool {
+		var cur mmv2alpha1.MattermostPlugin
+		if err := k8sClient.Get(ctx, types.NamespacedName{Name: privCR.Name, Namespace: ns.Name}, &cur); err != nil {
+			return false
+		}
+		return cur.Status.State == mmv2alpha1.PluginStateApprovalRequired
+	}, 10*time.Second, 100*time.Millisecond)
+	err = k8sClient.Get(ctx, privResKey, &appsv1.Deployment{})
+	assert.True(t, k8sErrors.IsNotFound(err), "Unapproved privileged CR must not create a Deployment")
+
+	require.NoError(t, k8sClient.Get(ctx, types.NamespacedName{Name: privCR.Name, Namespace: ns.Name}, privCR))
+	privCR.Spec.PrivilegedApproved = true
+	require.NoError(t, k8sClient.Update(ctx, privCR))
+	require.Eventually(t, func() bool {
+		return k8sClient.Get(ctx, privResKey, &appsv1.Deployment{}) == nil
+	}, 10*time.Second, 100*time.Millisecond)
 }
