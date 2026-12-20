@@ -84,6 +84,32 @@ spec:
                 description: Database configures database isolation tier, opt-out
                   secrets, and provisioning.
                 properties:
+                  credentialHelper:
+                    description: CredentialHelper configures an optional IAM/Entra
+                      sidecar writing primary.dsn to an in-memory volume.
+                    properties:
+                      image:
+                        description: Image is the standalone credential-helper container
+                          image.
+                        minLength: 1
+                        type: string
+                      provider:
+                        description: Provider selects the cloud token provider ("aws-iam",
+                          "gcp-iam", or "azure-entra").
+                        enum:
+                        - aws-iam
+                        - gcp-iam
+                        - azure-entra
+                        type: string
+                      refreshIntervalSeconds:
+                        description: RefreshIntervalSeconds overrides the token refresh
+                          cadence (default 600s for 15m RDS tokens).
+                        format: int32
+                        type: integer
+                    required:
+                    - image
+                    - provider
+                    type: object
                   existingSecret:
                     description: ExistingSecret references a DBA/Vault/CNPG pre-provisioned
                       Secret containing primary.dsn.
@@ -97,9 +123,15 @@ spec:
                       LegacySharedOptIn explicitly opts a Mode 2 plugin-runner into Core's shared DB.
                       Disabled by default (Mode 2 pilots receive zero DB credentials).
                     type: boolean
+                  maxConnCeiling:
+                    description: MaxConnCeiling optionally overrides the default connection
+                      ceiling (32; DEC-9).
+                    format: int32
+                    type: integer
                   maxOpenConns:
-                    description: MaxOpenConns is the aggregate connection budget across
-                      all replicas.
+                    description: |-
+                      MaxOpenConns is the aggregate connection budget across all replicas.
+                      Budgets exceeding MaxConnCeiling (default 32; DEC-9) are rejected explicitly, never clamped.
                     format: int32
                     type: integer
                   poolerMode:
@@ -127,6 +159,25 @@ spec:
                           Job ServiceAccount.
                         type: string
                     type: object
+                  replicaDsnEnabled:
+                    description: ReplicaDsnEnabled exposes MM_PLUGIN_DB_REPLICA_DSN_FILE=/var/run/secrets/mattermost/db/replica.dsn.
+                    type: boolean
+                  rotationAbort:
+                    description: RotationAbort aborts an in-progress overlapping rotation
+                      back to idle and disables the inactive slot.
+                    type: boolean
+                  rotationEmergency:
+                    description: RotationEmergency bypasses the convergence grace
+                      wait during an emergency credential revocation.
+                    type: boolean
+                  rotationGeneration:
+                    description: RotationGeneration triggers a paired-role credential
+                      rotation when incremented above status.database.dsnGeneration.
+                    format: int64
+                    type: integer
+                  sessionDsnEnabled:
+                    description: SessionDsnEnabled exposes MM_PLUGIN_DB_SESSION_DSN_FILE=/var/run/secrets/mattermost/db/session.dsn.
+                    type: boolean
                   sharedCoreDBSecretName:
                     description: |-
                       SharedCoreDBSecretName names the Core DB Secret whose ResourceVersion is mirrored to
@@ -1050,10 +1101,19 @@ spec:
                     description: ActiveSlot is the currently active paired login slot
                       ("a" or "b").
                     type: string
+                  disableJobName:
+                    description: DisableJobName is the most recent disable-old-slot
+                      Provisioner Job created during rotation cleanup.
+                    type: string
                   dsnGeneration:
-                    description: DSNGeneration is incremented on each credential rotation.
+                    description: DSNGeneration is incremented on each completed credential
+                      rotation.
                     format: int64
                     type: integer
+                  inactiveSlot:
+                    description: InactiveSlot is the target slot being prepared during
+                      an overlapping rotation.
+                    type: string
                   isolationLevel:
                     description: IsolationLevel records the expected/measured DB isolation
                       level ("isolated", "plugin-tier", "shared", "external-unverified").
@@ -1065,6 +1125,11 @@ spec:
                   provisionerJobName:
                     description: ProvisionerJobName is the most recent Provisioner
                       Job created for this plugin.
+                    type: string
+                  rotationStartedAt:
+                    description: RotationStartedAt records when the current overlapping
+                      rotation began (20m grace window).
+                    format: date-time
                     type: string
                   rotationState:
                     description: RotationState is the paired-role rotation state machine

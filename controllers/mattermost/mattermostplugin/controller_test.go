@@ -388,3 +388,87 @@ func TestGitOpsApprovalGateDigestPinAndSharedRoleSecretMirror(t *testing.T) {
 	assert.Equal(t, pluginCR.Status.Database.MirroredSecretVersion,
 		dep.Spec.Template.Annotations[pluginres.AnnotationSharedDBSecretVersion])
 }
+
+func TestPairedRoleRotationControllerLifecycle(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	mm := &mmv1beta.Mattermost{
+		ObjectMeta: metav1.ObjectMeta{Name: "mm-prod", Namespace: "mattermost"},
+	}
+	pluginCR := &mmv2alpha1.MattermostPlugin{
+		ObjectMeta: metav1.ObjectMeta{Name: "weave-rot", Namespace: "mattermost", Generation: 1},
+		Spec: mmv2alpha1.MattermostPluginSpec{
+			PluginID:          "com.mattermost.weave",
+			MattermostRef:     corev1.LocalObjectReference{Name: "mm-prod"},
+			Runtime:           mmv2alpha1.PluginRuntimeV2,
+			Image:             "mattermost/plugin-weave@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+			PermissionsSHA256: "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+			Replicas:          int32Ptr(1),
+			Database: mmv2alpha1.PluginDatabaseSpec{
+				Tier:         mmv2alpha1.PluginDatabaseTierOwnTables,
+				MaxOpenConns: 24,
+				Provisioner: &mmv2alpha1.PluginProvisionerSpec{
+					Image:            "mattermost/plugin-db-provisioner:v2.0.0",
+					CoreDBSecretName: "mm-prod-db",
+				},
+			},
+		},
+	}
+
+	r, c := newFakeReconciler(t, func() time.Time { return now }, mm, pluginCR)
+	req := ctrl.Request{NamespacedName: types.NamespacedName{Name: "weave-rot", Namespace: "mattermost"}}
+	ctx := context.Background()
+
+	// Initial reconcile -> activeSlot=a, dsnGeneration=1, state=idle.
+	_, err := r.Reconcile(ctx, req)
+	require.NoError(t, err)
+
+	// Mark Deployment ready so replicas are converged.
+	depKey := types.NamespacedName{Name: mmv2alpha1.ResourceName("com.mattermost.weave"), Namespace: "mattermost"}
+	dep := &appsv1.Deployment{}
+	require.NoError(t, c.Get(ctx, depKey, dep))
+	dep.Status.Replicas = 1
+	dep.Status.ReadyReplicas = 1
+	dep.Status.UpdatedReplicas = 1
+	require.NoError(t, c.Status().Update(ctx, dep))
+	_, err = r.Reconcile(ctx, req)
+	require.NoError(t, err)
+
+	// Request rotation to generation 2 -> overlapping + rotate-b-g2 Job created.
+	require.NoError(t, c.Get(ctx, req.NamespacedName, pluginCR))
+	pluginCR.Spec.Database.RotationGeneration = 2
+	require.NoError(t, c.Update(ctx, pluginCR))
+	_, err = r.Reconcile(ctx, req)
+	require.NoError(t, err)
+
+	require.NoError(t, c.Get(ctx, req.NamespacedName, pluginCR))
+	assert.Equal(t, mmv2alpha1.RotationStateOverlapping, pluginCR.Status.Database.RotationState)
+	assert.Equal(t, "b", pluginCR.Status.Database.InactiveSlot)
+	rotateJobName := pluginCR.Status.Database.ProvisionerJobName
+	assert.Contains(t, rotateJobName, "-rotate-b-g2")
+
+	// Mark rotate Job succeeded -> transitions to converged + creates disable-a-g2 Job.
+	rotJob := &batchv1.Job{}
+	require.NoError(t, c.Get(ctx, types.NamespacedName{Name: rotateJobName, Namespace: "mattermost"}, rotJob))
+	rotJob.Status.Succeeded = 1
+	require.NoError(t, c.Status().Update(ctx, rotJob))
+
+	_, err = r.Reconcile(ctx, req)
+	require.NoError(t, err)
+	require.NoError(t, c.Get(ctx, req.NamespacedName, pluginCR))
+	assert.Equal(t, mmv2alpha1.RotationStateConverged, pluginCR.Status.Database.RotationState)
+	disableJobName := pluginCR.Status.Database.DisableJobName
+	assert.Contains(t, disableJobName, "-disable-a-g2")
+
+	// Mark disable Job succeeded -> returns to idle with activeSlot=b, dsnGeneration=2.
+	disJob := &batchv1.Job{}
+	require.NoError(t, c.Get(ctx, types.NamespacedName{Name: disableJobName, Namespace: "mattermost"}, disJob))
+	disJob.Status.Succeeded = 1
+	require.NoError(t, c.Status().Update(ctx, disJob))
+
+	_, err = r.Reconcile(ctx, req)
+	require.NoError(t, err)
+	require.NoError(t, c.Get(ctx, req.NamespacedName, pluginCR))
+	assert.Equal(t, mmv2alpha1.RotationStateIdle, pluginCR.Status.Database.RotationState)
+	assert.Equal(t, "b", pluginCR.Status.Database.ActiveSlot)
+	assert.Equal(t, int64(2), pluginCR.Status.Database.DSNGeneration)
+}

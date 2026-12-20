@@ -35,6 +35,7 @@ const (
 	ConditionApprovalRequired = "ApprovalRequired"
 	ConditionPreflightFailed  = "PreflightFailed"
 	ConditionSharedRoleWarn   = "SharedRoleWarning"
+	ConditionRotationStalled  = "RotationStalled"
 	ConditionTLSReady         = "TLSReady"
 	ConditionDBReady          = "DatabaseReady"
 
@@ -125,12 +126,22 @@ func (r *MattermostPluginReconciler) Reconcile(ctx context.Context, req ctrl.Req
 	}
 	r.setCondition(p, ConditionVersionSkew, metav1.ConditionFalse, "VersionCompatible", "Runner matches Core version")
 
-	// Enforce Mode 4 OCI digest pinning before mutating Deployment so existing replicas keep serving.
+	// Enforce Mode 4 OCI digest pinning and DB pool-budget preflight before mutating Deployment.
 	if err := pluginres.ValidateDigestPinned(p); err != nil {
 		reqLogger.Info("Rejecting plugin rollout due to unpinned Mode 4 image", "reason", err.Error())
 		p.Status.State = mmv2alpha1.PluginStateFailed
 		r.setCondition(p, ConditionPreflightFailed, metav1.ConditionTrue, "UnpinnedImage", err.Error())
 		r.setCondition(p, ConditionReady, metav1.ConditionFalse, "UnpinnedImage", err.Error())
+		if updateErr := r.Status().Update(ctx, p); updateErr != nil {
+			return ctrl.Result{}, updateErr
+		}
+		return ctrl.Result{}, nil
+	}
+	if err := pluginres.ValidateDatabaseBudget(p); err != nil {
+		reqLogger.Info("Rejecting plugin rollout due to DB budget preflight failure", "reason", err.Error())
+		p.Status.State = mmv2alpha1.PluginStateFailed
+		r.setCondition(p, ConditionPreflightFailed, metav1.ConditionTrue, "InvalidDatabaseBudget", err.Error())
+		r.setCondition(p, ConditionReady, metav1.ConditionFalse, "InvalidDatabaseBudget", err.Error())
 		if updateErr := r.Status().Update(ctx, p); updateErr != nil {
 			return ctrl.Result{}, updateErr
 		}
@@ -519,7 +530,7 @@ func (r *MattermostPluginReconciler) reconcileDatabase(ctx context.Context, p *m
 	}
 
 	dbSecretName := mmv2alpha1.DBSecretName(p.Spec.PluginID)
-	status := &mmv2alpha1.PluginDatabaseStatus{
+	status := mmv2alpha1.PluginDatabaseStatus{
 		RotationState:  mmv2alpha1.RotationStateIdle,
 		ActiveSlot:     "a",
 		DSNGeneration:  1,
@@ -527,33 +538,76 @@ func (r *MattermostPluginReconciler) reconcileDatabase(ctx context.Context, p *m
 		IsolationLevel: "isolated",
 	}
 	if p.Status.Database != nil && p.Status.Database.DSNGeneration > 0 {
-		status.DSNGeneration = p.Status.Database.DSNGeneration
-		if p.Status.Database.ActiveSlot != "" {
-			status.ActiveSlot = p.Status.Database.ActiveSlot
-		}
-		if p.Status.Database.RotationState != "" {
-			status.RotationState = p.Status.Database.RotationState
+		status = *p.Status.Database.DeepCopy()
+		status.SecretName = dbSecretName
+		if status.IsolationLevel == "" {
+			status.IsolationLevel = "isolated"
 		}
 	}
 
 	if pluginres.NeedsProvisionerJob(p) {
-		job := pluginres.BuildProvisionerJob(p, status.DSNGeneration)
-		existing := &batchv1.Job{}
-		err := r.Get(ctx, types.NamespacedName{Name: job.Name, Namespace: job.Namespace}, existing)
-		if k8sErrors.IsNotFound(err) {
-			if err := controllerutil.SetControllerReference(p, job, r.Scheme); err != nil {
-				return "", nil, err
-			}
-			if err := r.Create(ctx, job); err != nil {
-				return "", nil, err
-			}
-		} else if err != nil {
+		ensureJob := pluginres.BuildProvisionerJob(p, 1)
+		if err := r.ensureJobExists(ctx, p, ensureJob); err != nil {
 			return "", nil, err
 		}
-		status.ProvisionerJobName = job.Name
+		if status.ProvisionerJobName == "" {
+			status.ProvisionerJobName = ensureJob.Name
+		}
+
+		// Evaluate paired-role rotation state machine (idle -> overlapping -> converged -> idle).
+		rotateSucceeded := false
+		if status.RotationState == mmv2alpha1.RotationStateOverlapping && status.ProvisionerJobName != "" {
+			rotateSucceeded = r.isJobSucceeded(ctx, p.Namespace, status.ProvisionerJobName)
+		}
+		disableSucceeded := false
+		if status.RotationState == mmv2alpha1.RotationStateConverged && status.DisableJobName != "" {
+			disableSucceeded = r.isJobSucceeded(ctx, p.Namespace, status.DisableJobName)
+		}
+		replicasConverged := p.Status.ReadyReplicas >= p.EffectiveReplicas() && p.Status.ReadyReplicas > 0
+
+		decision := pluginres.EvaluateRotation(p, status, rotateSucceeded, disableSucceeded, replicasConverged, r.now())
+		status = decision.NextStatus
+
+		if decision.Stalled {
+			r.setCondition(p, ConditionRotationStalled, metav1.ConditionTrue, "GraceWindowExceeded", decision.StallMsg)
+		} else {
+			r.setCondition(p, ConditionRotationStalled, metav1.ConditionFalse, "RotationHealthy", "No rotation stall")
+		}
+
+		if decision.JobAction != "" {
+			actionJob := pluginres.BuildProvisionerActionJob(p, decision.JobGen, decision.JobAction, decision.JobSlot)
+			if err := r.ensureJobExists(ctx, p, actionJob); err != nil {
+				return "", nil, err
+			}
+			if decision.JobAction == pluginres.ProvisionerActionRotate {
+				status.ProvisionerJobName = actionJob.Name
+			} else if decision.JobAction == pluginres.ProvisionerActionDisable {
+				status.DisableJobName = actionJob.Name
+			}
+		}
 	}
 
-	return dbSecretName, status, nil
+	return dbSecretName, &status, nil
+}
+
+func (r *MattermostPluginReconciler) ensureJobExists(ctx context.Context, p *mmv2alpha1.MattermostPlugin, job *batchv1.Job) error {
+	existing := &batchv1.Job{}
+	err := r.Get(ctx, types.NamespacedName{Name: job.Name, Namespace: job.Namespace}, existing)
+	if k8sErrors.IsNotFound(err) {
+		if err := controllerutil.SetControllerReference(p, job, r.Scheme); err != nil {
+			return err
+		}
+		return r.Create(ctx, job)
+	}
+	return err
+}
+
+func (r *MattermostPluginReconciler) isJobSucceeded(ctx context.Context, namespace, name string) bool {
+	job := &batchv1.Job{}
+	if err := r.Get(ctx, types.NamespacedName{Name: name, Namespace: namespace}, job); err != nil {
+		return false
+	}
+	return job.Status.Succeeded > 0
 }
 
 func (r *MattermostPluginReconciler) reconcileServiceAccount(ctx context.Context, p *mmv2alpha1.MattermostPlugin) error {

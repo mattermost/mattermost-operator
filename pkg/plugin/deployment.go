@@ -127,7 +127,8 @@ func BuildDeployment(p *mmv2alpha1.MattermostPlugin, tlsSecretName, dbSecretName
 
 	// Only attach DB DSN env var and mount when the plugin actually requires database access.
 	// Mode 2 pilots and Tier 0 (none) plugins receive zero DB credentials.
-	if p.RequiresDatabase() && dbSecretName != "" {
+	var sidecars []corev1.Container
+	if p.RequiresDatabase() && (dbSecretName != "" || (p.Spec.Database.CredentialHelper != nil && p.Spec.Database.CredentialHelper.Image != "")) {
 		poolerMode := p.Spec.Database.PoolerMode
 		if poolerMode == "" {
 			poolerMode = mmv2alpha1.PluginPoolerModeDirect
@@ -136,15 +137,62 @@ func BuildDeployment(p *mmv2alpha1.MattermostPlugin, tlsSecretName, dbSecretName
 			corev1.EnvVar{Name: EnvPluginDBDSNFile, Value: PrimaryDSNFile},
 			corev1.EnvVar{Name: EnvPluginDBPoolerMode, Value: string(poolerMode)},
 		)
-		volumes = append(volumes, corev1.Volume{
-			Name: "db-dsn",
-			VolumeSource: corev1.VolumeSource{
-				Secret: &corev1.SecretVolumeSource{
-					SecretName:  dbSecretName,
-					DefaultMode: &mode0400,
+		if p.Spec.Database.ReplicaDsnEnabled {
+			env = append(env, corev1.EnvVar{Name: EnvPluginDBReplicaDSNFile, Value: ReplicaDSNFile})
+		}
+		if p.Spec.Database.SessionDsnEnabled {
+			env = append(env, corev1.EnvVar{Name: EnvPluginDBSessionDSNFile, Value: SessionDSNFile})
+		}
+
+		if helper := p.Spec.Database.CredentialHelper; helper != nil && helper.Image != "" {
+			// In-memory emptyDir shared RW by credential-helper sidecar and RO by plugin container (§3.2).
+			memLimit := resource.MustParse("16Mi")
+			volumes = append(volumes, corev1.Volume{
+				Name: "db-dsn",
+				VolumeSource: corev1.VolumeSource{
+					EmptyDir: &corev1.EmptyDirVolumeSource{
+						Medium:    corev1.StorageMediumMemory,
+						SizeLimit: &memLimit,
+					},
 				},
-			},
-		})
+			})
+			refreshSec := helper.RefreshIntervalSeconds
+			if refreshSec <= 0 {
+				refreshSec = 600
+			}
+			sidecars = append(sidecars, corev1.Container{
+				Name:            "db-credential-helper",
+				Image:           helper.Image,
+				ImagePullPolicy: p.Spec.ImagePullPolicy,
+				Env: []corev1.EnvVar{
+					{Name: "MM_CRED_PROVIDER", Value: helper.Provider},
+					{Name: "MM_CRED_DSN_OUTPUT_FILE", Value: PrimaryDSNFile},
+					{Name: "MM_CRED_REFRESH_SECONDS", Value: strconv.FormatInt(int64(refreshSec), 10)},
+				},
+				VolumeMounts: []corev1.VolumeMount{
+					{Name: "db-dsn", MountPath: MountPathDB, ReadOnly: false},
+				},
+				SecurityContext: &corev1.SecurityContext{
+					RunAsNonRoot:             &runAsNonRoot,
+					RunAsUser:                &uid,
+					RunAsGroup:               &gid,
+					ReadOnlyRootFilesystem:   &readOnlyRootFS,
+					AllowPrivilegeEscalation: &allowPrivEsc,
+					Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
+					SeccompProfile:           &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
+				},
+			})
+		} else {
+			volumes = append(volumes, corev1.Volume{
+				Name: "db-dsn",
+				VolumeSource: corev1.VolumeSource{
+					Secret: &corev1.SecretVolumeSource{
+						SecretName:  dbSecretName,
+						DefaultMode: &mode0400,
+					},
+				},
+			})
+		}
 		mounts = append(mounts, corev1.VolumeMount{
 			Name:      "db-dsn",
 			MountPath: MountPathDB,
@@ -199,15 +247,17 @@ func BuildDeployment(p *mmv2alpha1.MattermostPlugin, tlsSecretName, dbSecretName
 
 	// Append user-specified extra env vars, filtering out reserved MM_PLUGIN_* keys.
 	reserved := map[string]struct{}{
-		EnvPluginMode:         {},
-		EnvPluginListenAddr:   {},
-		EnvPluginMetricsAddr:  {},
-		EnvPluginGatewayURL:   {},
-		EnvPluginTLSDir:       {},
-		EnvPluginDBDSNFile:    {},
-		EnvPluginSecretsDir:   {},
-		EnvPluginPoolDivisor:  {},
-		EnvPluginDBPoolerMode: {},
+		EnvPluginMode:             {},
+		EnvPluginListenAddr:       {},
+		EnvPluginMetricsAddr:      {},
+		EnvPluginGatewayURL:       {},
+		EnvPluginTLSDir:           {},
+		EnvPluginDBDSNFile:        {},
+		EnvPluginDBReplicaDSNFile: {},
+		EnvPluginDBSessionDSNFile: {},
+		EnvPluginSecretsDir:       {},
+		EnvPluginPoolDivisor:      {},
+		EnvPluginDBPoolerMode:     {},
 	}
 	for _, e := range p.Spec.Env {
 		if _, isReserved := reserved[e.Name]; !isReserved {
@@ -310,7 +360,7 @@ func BuildDeployment(p *mmv2alpha1.MattermostPlugin, tlsSecretName, dbSecretName
 							Type: corev1.SeccompProfileTypeRuntimeDefault,
 						},
 					},
-					Containers: []corev1.Container{container},
+					Containers: append([]corev1.Container{container}, sidecars...),
 					Volumes:    volumes,
 				},
 			},

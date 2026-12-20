@@ -125,6 +125,19 @@ type PluginProvisionerSpec struct {
 	ServiceAccountName string `json:"serviceAccountName,omitempty"`
 }
 
+// PluginCredentialHelperSpec configures the standalone IAM/Entra token sidecar (§3.2).
+type PluginCredentialHelperSpec struct {
+	// Provider selects the cloud token provider ("aws-iam", "gcp-iam", or "azure-entra").
+	// +kubebuilder:validation:Enum=aws-iam;gcp-iam;azure-entra
+	Provider string `json:"provider"`
+	// Image is the standalone credential-helper container image.
+	// +kubebuilder:validation:MinLength=1
+	Image string `json:"image"`
+	// RefreshIntervalSeconds overrides the token refresh cadence (default 600s for 15m RDS tokens).
+	// +optional
+	RefreshIntervalSeconds int32 `json:"refreshIntervalSeconds,omitempty"`
+}
+
 // PluginDatabaseSpec configures database access and provisioning for a plugin.
 type PluginDatabaseSpec struct {
 	// Tier selects the database isolation tier. Defaults to "none" (zero DB credentials).
@@ -161,8 +174,37 @@ type PluginDatabaseSpec struct {
 	PoolerMode PluginPoolerMode `json:"poolerMode,omitempty"`
 
 	// MaxOpenConns is the aggregate connection budget across all replicas.
+	// Budgets exceeding MaxConnCeiling (default 32; DEC-9) are rejected explicitly, never clamped.
 	// +optional
 	MaxOpenConns int32 `json:"maxOpenConns,omitempty"`
+
+	// MaxConnCeiling optionally overrides the default connection ceiling (32; DEC-9).
+	// +optional
+	MaxConnCeiling int32 `json:"maxConnCeiling,omitempty"`
+
+	// ReplicaDsnEnabled exposes MM_PLUGIN_DB_REPLICA_DSN_FILE=/var/run/secrets/mattermost/db/replica.dsn.
+	// +optional
+	ReplicaDsnEnabled bool `json:"replicaDsnEnabled,omitempty"`
+
+	// SessionDsnEnabled exposes MM_PLUGIN_DB_SESSION_DSN_FILE=/var/run/secrets/mattermost/db/session.dsn.
+	// +optional
+	SessionDsnEnabled bool `json:"sessionDsnEnabled,omitempty"`
+
+	// RotationGeneration triggers a paired-role credential rotation when incremented above status.database.dsnGeneration.
+	// +optional
+	RotationGeneration int64 `json:"rotationGeneration,omitempty"`
+
+	// RotationAbort aborts an in-progress overlapping rotation back to idle and disables the inactive slot.
+	// +optional
+	RotationAbort bool `json:"rotationAbort,omitempty"`
+
+	// RotationEmergency bypasses the convergence grace wait during an emergency credential revocation.
+	// +optional
+	RotationEmergency bool `json:"rotationEmergency,omitempty"`
+
+	// CredentialHelper configures an optional IAM/Entra sidecar writing primary.dsn to an in-memory volume.
+	// +optional
+	CredentialHelper *PluginCredentialHelperSpec `json:"credentialHelper,omitempty"`
 
 	// Provisioner configures the Operator-managed Provisioner Job for Mode 4 dynamic DB provisioning.
 	// +optional
@@ -384,12 +426,19 @@ type PluginDatabaseStatus struct {
 	RotationState RotationState `json:"rotationState,omitempty"`
 	// ActiveSlot is the currently active paired login slot ("a" or "b").
 	ActiveSlot string `json:"activeSlot,omitempty"`
-	// DSNGeneration is incremented on each credential rotation.
+	// InactiveSlot is the target slot being prepared during an overlapping rotation.
+	InactiveSlot string `json:"inactiveSlot,omitempty"`
+	// DSNGeneration is incremented on each completed credential rotation.
 	DSNGeneration int64 `json:"dsnGeneration,omitempty"`
+	// RotationStartedAt records when the current overlapping rotation began (20m grace window).
+	// +optional
+	RotationStartedAt *metav1.Time `json:"rotationStartedAt,omitempty"`
 	// SecretName is the active DB Secret mounted by the plugin pod (empty for tier: none).
 	SecretName string `json:"secretName,omitempty"`
 	// ProvisionerJobName is the most recent Provisioner Job created for this plugin.
 	ProvisionerJobName string `json:"provisionerJobName,omitempty"`
+	// DisableJobName is the most recent disable-old-slot Provisioner Job created during rotation cleanup.
+	DisableJobName string `json:"disableJobName,omitempty"`
 	// IsolationLevel records the expected/measured DB isolation level ("isolated", "plugin-tier", "shared", "external-unverified").
 	IsolationLevel string `json:"isolationLevel,omitempty"`
 	// MirroredSecretVersion records the Core DB Secret ResourceVersion mirrored to shared-role pods.

@@ -227,3 +227,41 @@ func TestBuildProvisionerJob(t *testing.T) {
 	p.Spec.Database.ExistingSecret = "dba-preprovisioned-weave"
 	assert.False(t, NeedsProvisionerJob(p))
 }
+
+func TestBuildDeploymentMultiDSNAndCredentialHelperSidecar(t *testing.T) {
+	p := samplePlugin("com.mattermost.agents")
+	p.Spec.Runtime = mmv2alpha1.PluginRuntimeV2
+	p.Spec.Database.Tier = mmv2alpha1.PluginDatabaseTierOwnTables
+	p.Spec.Database.ReplicaDsnEnabled = true
+	p.Spec.Database.SessionDsnEnabled = true
+	p.Spec.Database.CredentialHelper = &mmv2alpha1.PluginCredentialHelperSpec{
+		Provider: "aws-iam",
+		Image:    "mattermost/plugin-db-cred-helper:v2.0.0",
+	}
+
+	dep := BuildDeployment(p, mmv2alpha1.TLSSecretName(p.Spec.PluginID), "")
+	require.Len(t, dep.Spec.Template.Spec.Containers, 2)
+	mainC := dep.Spec.Template.Spec.Containers[0]
+	sidecar := dep.Spec.Template.Spec.Containers[1]
+
+	envMap := map[string]string{}
+	for _, e := range mainC.Env {
+		envMap[e.Name] = e.Value
+	}
+	assert.Equal(t, PrimaryDSNFile, envMap[EnvPluginDBDSNFile])
+	assert.Equal(t, ReplicaDSNFile, envMap[EnvPluginDBReplicaDSNFile])
+	assert.Equal(t, SessionDSNFile, envMap[EnvPluginDBSessionDSNFile])
+
+	assert.Equal(t, "db-credential-helper", sidecar.Name)
+	assert.Equal(t, "mattermost/plugin-db-cred-helper:v2.0.0", sidecar.Image)
+	assert.False(t, sidecar.VolumeMounts[0].ReadOnly)
+
+	// DB volume uses in-memory emptyDir when credential helper is active.
+	foundMemVol := false
+	for _, v := range dep.Spec.Template.Spec.Volumes {
+		if v.Name == "db-dsn" && v.EmptyDir != nil && v.EmptyDir.Medium == corev1.StorageMediumMemory {
+			foundMemVol = true
+		}
+	}
+	assert.True(t, foundMemVol, "Credential helper must use in-memory emptyDir for DB DSN files")
+}

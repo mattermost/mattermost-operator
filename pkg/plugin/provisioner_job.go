@@ -30,15 +30,24 @@ func NeedsProvisionerJob(p *mmv2alpha1.MattermostPlugin) bool {
 	return true
 }
 
-// BuildProvisionerJob builds the short-lived per-installation Provisioner Job for Mode 4
-// dynamic DB provisioning and paired-role rotation (zero Core K8s RBAC).
+// BuildProvisionerJob builds the short-lived per-installation Provisioner Job for initial
+// Mode 4 dynamic DB provisioning (zero Core K8s RBAC).
 func BuildProvisionerJob(p *mmv2alpha1.MattermostPlugin, generation int64) *batchv1.Job {
+	return BuildProvisionerActionJob(p, generation, ProvisionerActionEnsure, "a")
+}
+
+// BuildProvisionerActionJob builds a short-lived Provisioner Job for a specific gatekeeper action:
+// "ensure" (initial install), "rotate" (plugin_set_login + adopt on inactive slot), or "disable" (plugin_disable_login).
+func BuildProvisionerActionJob(p *mmv2alpha1.MattermostPlugin, generation int64, action, slot string) *batchv1.Job {
 	if !NeedsProvisionerJob(p) {
 		return nil
 	}
 	prov := p.Spec.Database.Provisioner
 	resName := mmv2alpha1.ResourceName(p.Spec.PluginID)
 	jobName := fmt.Sprintf("%s-provision-g%d", resName, generation)
+	if action != "" && action != ProvisionerActionEnsure {
+		jobName = fmt.Sprintf("%s-%s-%s-g%d", resName, action, slot, generation)
+	}
 
 	backoffLimit := int32(3)
 	ttlSeconds := int32(3600)
@@ -49,6 +58,8 @@ func BuildProvisionerJob(p *mmv2alpha1.MattermostPlugin, generation int64) *batc
 	gid := defaultNonRootGID
 
 	env := []corev1.EnvVar{
+		{Name: "MM_PROVISION_ACTION", Value: action},
+		{Name: "MM_PROVISION_SLOT", Value: slot},
 		{Name: "MM_PROVISION_PLUGIN_ID", Value: p.Spec.PluginID},
 		{Name: "MM_PROVISION_PG_SLUG", Value: mmv2alpha1.PGSlug(p.Spec.PluginID)},
 		{Name: "MM_PROVISION_DB_TIER", Value: string(p.EffectiveDatabaseTier())},
