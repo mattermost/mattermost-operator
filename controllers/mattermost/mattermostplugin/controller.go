@@ -221,9 +221,14 @@ func (r *MattermostPluginReconciler) Reconcile(ctx context.Context, req ctrl.Req
 		return ctrl.Result{}, fmt.Errorf("reconcile ServiceAccount: %w", err)
 	}
 
-	// Reconcile Layer 3 NetworkPolicy and optional egress self-test Job.
+	// Reconcile Layer 3 NetworkPolicy, optional Cilium FQDN policy, and optional egress self-test Job.
 	if err := r.reconcileNetworkPolicy(ctx, p); err != nil {
 		return ctrl.Result{}, fmt.Errorf("reconcile NetworkPolicy: %w", err)
+	}
+	if ciliumPol := pluginres.BuildCiliumFQDNPolicy(p); ciliumPol != nil {
+		if err := r.reconcileUnstructured(ctx, p, ciliumPol); err != nil {
+			return ctrl.Result{}, fmt.Errorf("reconcile CiliumNetworkPolicy: %w", err)
+		}
 	}
 	if stJob := pluginres.BuildNetworkPolicySelfTestJob(p); stJob != nil {
 		if err := r.ensureJobExists(ctx, p, stJob); err != nil {

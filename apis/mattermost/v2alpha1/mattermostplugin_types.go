@@ -222,6 +222,12 @@ type PluginEgressSpec struct {
 	// +optional
 	AdditionalHosts []string `json:"additionalHosts,omitempty"`
 
+	// FQDNEngine selects optional FQDN policy emission ("none" or "cilium") for AdditionalHosts.
+	// +kubebuilder:validation:Enum=none;cilium
+	// +kubebuilder:default=none
+	// +optional
+	FQDNEngine string `json:"fqdnEngine,omitempty"`
+
 	// BlockPrivateDefault blocks RFC1918/link-local CIDRs by default when true.
 	// +optional
 	BlockPrivateDefault *bool `json:"blockPrivateDefault,omitempty"`

@@ -93,6 +93,17 @@ rules:
       - update
       - delete
   - apiGroups:
+      - cilium.io
+    resources:
+      - ciliumnetworkpolicies
+    verbs:
+      - get
+      - list
+      - watch
+      - create
+      - update
+      - delete
+  - apiGroups:
       - rbac.authorization.k8s.io
     resources:
       - rolebindings

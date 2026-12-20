@@ -1310,6 +1310,14 @@ spec:
                           to 5432).
                         format: int32
                         type: integer
+                      fqdnEngine:
+                        default: none
+                        description: FQDNEngine selects optional FQDN policy emission
+                          ("none" or "cilium") for AdditionalHosts.
+                        enum:
+                        - none
+                        - cilium
+                        type: string
                     type: object
                   existingPolicy:
                     description: ExistingPolicy names a customer-supplied NetworkPolicy;
