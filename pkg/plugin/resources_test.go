@@ -1,0 +1,229 @@
+// Copyright (c) 2017-present Mattermost, Inc. All Rights Reserved.
+// See License.txt for license information.
+
+package plugin
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/yaml"
+
+	mmv1beta "github.com/mattermost/mattermost-operator/apis/mattermost/v1beta1"
+	mmv2alpha1 "github.com/mattermost/mattermost-operator/apis/mattermost/v2alpha1"
+)
+
+func int32Ptr(v int32) *int32 { return &v }
+func boolPtr(v bool) *bool    { return &v }
+
+func samplePlugin(id string) *mmv2alpha1.MattermostPlugin {
+	return &mmv2alpha1.MattermostPlugin{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "plugin-" + id,
+			Namespace: "mattermost",
+		},
+		Spec: mmv2alpha1.MattermostPluginSpec{
+			PluginID:      id,
+			MattermostRef: corev1.LocalObjectReference{Name: "mm-prod"},
+			Placement:     mmv2alpha1.PluginPlacementRemote,
+			Runtime:       mmv2alpha1.PluginRuntimeRunner,
+			Image:         "mattermost/plugin-runner:v10.0.0",
+			Replicas:      int32Ptr(2),
+			MaxReplicas:   int32Ptr(4),
+			StaticFilters: map[string]mmv2alpha1.PluginStaticFilter{
+				"MessageWillBePosted": {
+					MessageContains: []string{"github.com/"},
+				},
+			},
+		},
+	}
+}
+
+func TestBuildDeploymentNoDSNByDefault(t *testing.T) {
+	p := samplePlugin("github")
+	dep := BuildDeployment(p, mmv2alpha1.TLSSecretName("github"), "")
+
+	require.Len(t, dep.Spec.Template.Spec.Containers, 1)
+	c := dep.Spec.Template.Spec.Containers[0]
+
+	// RollingUpdate strategy: maxUnavailable=0, maxSurge=1.
+	assert.Equal(t, int32(0), dep.Spec.Strategy.RollingUpdate.MaxUnavailable.IntVal)
+	assert.Equal(t, int32(1), dep.Spec.Strategy.RollingUpdate.MaxSurge.IntVal)
+
+	// Restricted PodSecurity & zero-RBAC SA token disabled.
+	require.NotNil(t, dep.Spec.Template.Spec.AutomountServiceAccountToken)
+	assert.False(t, *dep.Spec.Template.Spec.AutomountServiceAccountToken)
+	assert.True(t, *c.SecurityContext.RunAsNonRoot)
+	assert.True(t, *c.SecurityContext.ReadOnlyRootFilesystem)
+	assert.False(t, *c.SecurityContext.AllowPrivilegeEscalation)
+	assert.Equal(t, []corev1.Capability{"ALL"}, c.SecurityContext.Capabilities.Drop)
+
+	// Plaintext probes on :9090 (not :8443).
+	assert.Equal(t, "/livez", c.LivenessProbe.HTTPGet.Path)
+	assert.Equal(t, PortMetrics, c.LivenessProbe.HTTPGet.Port.IntVal)
+	assert.Equal(t, "/readyz", c.ReadinessProbe.HTTPGet.Path)
+	assert.Equal(t, PortMetrics, c.ReadinessProbe.HTTPGet.Port.IntVal)
+
+	// Native sleep preStop (no shell required in distroless/scratch).
+	require.NotNil(t, c.Lifecycle.PreStop.Sleep)
+	assert.Equal(t, int64(10), c.Lifecycle.PreStop.Sleep.Seconds)
+
+	// Normative MM_PLUGIN_* env vars, NO MM_PLUGIN_DB_DSN_FILE.
+	envMap := map[string]string{}
+	for _, e := range c.Env {
+		envMap[e.Name] = e.Value
+	}
+	assert.Equal(t, "mtls", envMap[EnvPluginMode])
+	assert.Equal(t, ":8443", envMap[EnvPluginListenAddr])
+	assert.Equal(t, ":9090", envMap[EnvPluginMetricsAddr])
+	assert.Equal(t, "https://mm-core-gateway.mattermost.svc:8444", envMap[EnvPluginGatewayURL])
+	assert.Equal(t, MountPathTLS, envMap[EnvPluginTLSDir])
+	assert.Equal(t, "4", envMap[EnvPluginPoolDivisor])
+	assert.NotContains(t, envMap, EnvPluginDBDSNFile, "Tier 0 / Mode 2 runner must not receive DB DSN env")
+
+	// TLS mount must be directory mount (SubPath == "") and no db-dsn mount.
+	for _, m := range c.VolumeMounts {
+		assert.NotEqual(t, MountPathDB, m.MountPath)
+		if m.MountPath == MountPathTLS {
+			assert.Empty(t, m.SubPath, "TLS secret must never use subPath")
+		}
+	}
+}
+
+func TestBuildDeploymentWithDBAndSecretRefs(t *testing.T) {
+	p := samplePlugin("com.mattermost.weave")
+	p.Spec.Runtime = mmv2alpha1.PluginRuntimeV2
+	p.Spec.Database.Tier = mmv2alpha1.PluginDatabaseTierOwnTables
+	p.Spec.Database.PoolerMode = mmv2alpha1.PluginPoolerModeTransaction
+	p.Spec.SecretRefs = []corev1.LocalObjectReference{{Name: "weave-encryption-key"}}
+	p.Spec.Proxy = &mmv2alpha1.PluginProxySpec{
+		HTTPSProxy: "http://proxy.corp:8080",
+		NoProxy:    ".svc,.cluster.local",
+	}
+
+	dep := BuildDeployment(p, mmv2alpha1.TLSSecretName(p.Spec.PluginID), mmv2alpha1.DBSecretName(p.Spec.PluginID))
+	c := dep.Spec.Template.Spec.Containers[0]
+
+	envMap := map[string]string{}
+	for _, e := range c.Env {
+		envMap[e.Name] = e.Value
+	}
+	assert.Equal(t, PrimaryDSNFile, envMap[EnvPluginDBDSNFile])
+	assert.Equal(t, "transaction", envMap[EnvPluginDBPoolerMode])
+	assert.Equal(t, MountPathPluginSecrets, envMap[EnvPluginSecretsDir])
+	assert.Equal(t, "http://proxy.corp:8080", envMap["HTTPS_PROXY"])
+	assert.Equal(t, ".svc,.cluster.local", envMap["NO_PROXY"])
+}
+
+func TestBuildNetworkPolicyModesAndExclusions(t *testing.T) {
+	// 1. Default Tier 0 plugin: blocks :5432 and :6379, excludes Core PG/Valkey via ipBlock.except.
+	p := samplePlugin("github")
+	p.Spec.NetworkPolicy.Egress = &mmv2alpha1.PluginEgressSpec{
+		AdditionalCIDRs:     []string{"0.0.0.0/0"},
+		BlockPrivateDefault: boolPtr(false),
+		CorePostgresCIDRs:   []string{"10.10.1.5/32"},
+		CoreValkeyCIDRs:     []string{"10.10.2.8/32"},
+		DatabaseCIDRs:       []string{"10.10.1.5/32"}, // Must be ignored because tier == none!
+	}
+	np := BuildNetworkPolicy(p)
+	require.NotNil(t, np)
+	assert.Equal(t, []networkingv1.PolicyType{networkingv1.PolicyTypeIngress, networkingv1.PolicyTypeEgress}, np.Spec.PolicyTypes)
+
+	// Verify no egress rule allows port 5432 or 6379, and Core PG/Valkey are in ipBlock.except.
+	foundExceptPG := false
+	foundExceptValkey := false
+	for _, rule := range np.Spec.Egress {
+		for _, port := range rule.Ports {
+			assert.NotEqual(t, PortPostgres, port.Port.IntVal, "Tier 0 must never allow :5432 egress")
+			assert.NotEqual(t, PortValkey, port.Port.IntVal, "Plugin must never allow :6379 egress")
+		}
+		for _, peer := range rule.To {
+			if peer.IPBlock != nil {
+				for _, ex := range peer.IPBlock.Except {
+					if ex == "10.10.1.5/32" {
+						foundExceptPG = true
+					}
+					if ex == "10.10.2.8/32" {
+						foundExceptValkey = true
+					}
+				}
+			}
+		}
+	}
+	assert.True(t, foundExceptPG, "Core Postgres CIDR must be in ipBlock.except even when blockPrivateDefault=false")
+	assert.True(t, foundExceptValkey, "Core Valkey CIDR must be in ipBlock.except even when blockPrivateDefault=false")
+
+	// 2. Tier 1 own_tables plugin: allows :5432 to DatabaseCIDRs only, still never :6379.
+	p.Spec.Database.Tier = mmv2alpha1.PluginDatabaseTierOwnTables
+	npDB := BuildNetworkPolicy(p)
+	foundDBPort := false
+	for _, rule := range npDB.Spec.Egress {
+		for _, port := range rule.Ports {
+			assert.NotEqual(t, PortValkey, port.Port.IntVal)
+			if port.Port.IntVal == PortPostgres {
+				foundDBPort = true
+			}
+		}
+	}
+	assert.True(t, foundDBPort, "own_tables plugin with DatabaseCIDRs should allow :5432 egress")
+
+	// 3. ExistingPolicy: Operator skips generating a NetworkPolicy.
+	p.Spec.NetworkPolicy.ExistingPolicy = "corp-plugin-netpol"
+	assert.Nil(t, BuildNetworkPolicy(p))
+}
+
+func TestBuildPodDisruptionBudget(t *testing.T) {
+	p := samplePlugin("jira")
+	p.Spec.Replicas = int32Ptr(1)
+	assert.Nil(t, BuildPodDisruptionBudget(p), "PDB must be omitted at 1 replica")
+
+	p.Spec.Replicas = int32Ptr(2)
+	pdb := BuildPodDisruptionBudget(p)
+	require.NotNil(t, pdb)
+	assert.Equal(t, int32(1), pdb.Spec.MinAvailable.IntVal)
+}
+
+func TestBuildRegistryConfigMap(t *testing.T) {
+	mm := &mmv1beta.Mattermost{
+		ObjectMeta: metav1.ObjectMeta{Name: "mm-prod", Namespace: "mattermost"},
+	}
+	p1 := *samplePlugin("jira")
+	p2 := *samplePlugin("github")
+	cm, err := BuildRegistryConfigMap(mm, []mmv2alpha1.MattermostPlugin{p1, p2})
+	require.NoError(t, err)
+	assert.Equal(t, "mm-plugin-registry-mm-prod", cm.Name)
+
+	var doc RegistryDocument
+	require.NoError(t, yaml.Unmarshal([]byte(cm.Data[RegistryYAMLKey]), &doc))
+	require.Len(t, doc.Plugins, 2)
+	// Deterministically sorted by pluginID.
+	assert.Equal(t, "github", doc.Plugins[0].PluginID)
+	assert.Equal(t, []string{"github.com/"}, doc.Plugins[0].StaticFilters["MessageWillBePosted"].MessageContains)
+	assert.Equal(t, "jira", doc.Plugins[1].PluginID)
+}
+
+func TestBuildProvisionerJob(t *testing.T) {
+	p := samplePlugin("com.mattermost.weave")
+	p.Spec.Runtime = mmv2alpha1.PluginRuntimeV2
+	p.Spec.Database.Tier = mmv2alpha1.PluginDatabaseTierNone
+	assert.False(t, NeedsProvisionerJob(p))
+	assert.Nil(t, BuildProvisionerJob(p, 1))
+
+	p.Spec.Database.Tier = mmv2alpha1.PluginDatabaseTierOwnTables
+	p.Spec.Database.Provisioner = &mmv2alpha1.PluginProvisionerSpec{
+		Image:            "mattermost/plugin-db-provisioner:v2.0.0",
+		CoreDBSecretName: "mm-prod-db",
+	}
+	assert.True(t, NeedsProvisionerJob(p))
+	job := BuildProvisionerJob(p, 1)
+	require.NotNil(t, job)
+	assert.Equal(t, mmv2alpha1.ResourceName(p.Spec.PluginID)+"-provision-g1", job.Name)
+
+	// Opt-out via existingSecret disables Provisioner Job.
+	p.Spec.Database.ExistingSecret = "dba-preprovisioned-weave"
+	assert.False(t, NeedsProvisionerJob(p))
+}
