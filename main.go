@@ -11,6 +11,7 @@ import (
 	blubr "github.com/mattermost/blubr"
 	"github.com/mattermost/mattermost-operator/controllers/mattermost/clusterinstallation"
 	"github.com/mattermost/mattermost-operator/controllers/mattermost/mattermost"
+	"github.com/mattermost/mattermost-operator/controllers/mattermost/mattermostplugin"
 	"github.com/mattermost/mattermost-operator/controllers/mattermost/mattermostrestoredb"
 	mysqlv1alpha1 "github.com/mattermost/mattermost-operator/pkg/database/mysql_operator/v1alpha1"
 	"github.com/mattermost/mattermost-operator/pkg/resources"
@@ -27,6 +28,7 @@ import (
 
 	mattermostcomv1alpha1 "github.com/mattermost/mattermost-operator/apis/mattermost/v1alpha1"
 	mmv1beta "github.com/mattermost/mattermost-operator/apis/mattermost/v1beta1"
+	mmv2alpha1 "github.com/mattermost/mattermost-operator/apis/mattermost/v2alpha1"
 	// +kubebuilder:scaffold:imports
 )
 
@@ -48,6 +50,7 @@ func init() {
 
 	utilruntime.Must(mattermostcomv1alpha1.AddToScheme(scheme))
 	utilruntime.Must(mmv1beta.AddToScheme(scheme))
+	utilruntime.Must(mmv2alpha1.AddToScheme(scheme))
 	// +kubebuilder:scaffold:scheme
 
 	utilruntime.Must(v1beta1Minio.AddToScheme(scheme))
@@ -140,6 +143,10 @@ func main() {
 	).
 		SetupWithManager(mgr, config.MaxReconcileConcurrency); err != nil {
 		logger.Error(err, "Unable to create controller", "controller", "Mattermost")
+		os.Exit(1)
+	}
+	if err = mattermostplugin.NewMattermostPluginReconciler(mgr).SetupWithManager(mgr); err != nil {
+		logger.Error(err, "Unable to create controller", "controller", "MattermostPlugin")
 		os.Exit(1)
 	}
 
