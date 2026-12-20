@@ -23,18 +23,19 @@ const (
 // RegistryEntry matches Core's PluginRegistry schema so both Operator CR and CRD-free
 // static ConfigMap paths consume the identical registry.yaml representation.
 type RegistryEntry struct {
-	PluginID                  string                                   `json:"pluginId"`
-	DNSSlug                   string                                   `json:"dnsSlug"`
-	PGSlug                    string                                   `json:"pgSlug"`
-	Placement                 mmv2alpha1.PluginPlacement               `json:"placement"`
-	Runtime                   mmv2alpha1.PluginRuntime                 `json:"runtime"`
-	Service                   string                                   `json:"service"`
-	Port                      int32                                    `json:"port"`
-	SAN                       string                                   `json:"san"`
-	ConfigSource              mmv2alpha1.PluginConfigSource            `json:"configSource"`
-	ApprovedPermissionsSha256 string                                   `json:"approvedPermissionsSha256,omitempty"`
-	AcknowledgedCapabilities  []string                                 `json:"acknowledgedCapabilities,omitempty"`
-	StaticFilters             map[string]mmv2alpha1.PluginStaticFilter `json:"staticFilters,omitempty"`
+	PluginID                           string                                   `json:"pluginId"`
+	DNSSlug                            string                                   `json:"dnsSlug"`
+	PGSlug                             string                                   `json:"pgSlug"`
+	Placement                          mmv2alpha1.PluginPlacement               `json:"placement"`
+	SkipDeactivateOnPlacementMigration bool                                     `json:"skipDeactivateOnPlacementMigration,omitempty"`
+	Runtime                            mmv2alpha1.PluginRuntime                 `json:"runtime"`
+	Service                            string                                   `json:"service"`
+	Port                               int32                                    `json:"port"`
+	SAN                                string                                   `json:"san"`
+	ConfigSource                       mmv2alpha1.PluginConfigSource            `json:"configSource"`
+	ApprovedPermissionsSha256          string                                   `json:"approvedPermissionsSha256,omitempty"`
+	AcknowledgedCapabilities           []string                                 `json:"acknowledgedCapabilities,omitempty"`
+	StaticFilters                      map[string]mmv2alpha1.PluginStaticFilter `json:"staticFilters,omitempty"`
 }
 
 // RegistryDocument is the top-level structure rendered into registry.yaml.
@@ -56,19 +57,26 @@ func BuildRegistryConfigMap(mm *mmv1beta.Mattermost, plugins []mmv2alpha1.Matter
 		if configSource == "" {
 			configSource = mmv2alpha1.PluginConfigSourceCR
 		}
+		placement := p.EffectivePlacement()
+		skipDeactivate := false
+		if p.Status.Cutover != nil && p.Status.Cutover.ActivePlacement != "" {
+			placement = p.Status.Cutover.ActivePlacement
+			skipDeactivate = p.Status.Cutover.SkipDeactivateOnPlacementMigration
+		}
 		entries = append(entries, RegistryEntry{
-			PluginID:                  p.Spec.PluginID,
-			DNSSlug:                   mmv2alpha1.DNSSlug(p.Spec.PluginID),
-			PGSlug:                    mmv2alpha1.PGSlug(p.Spec.PluginID),
-			Placement:                 p.EffectivePlacement(),
-			Runtime:                   p.EffectiveRuntime(),
-			Service:                   fmt.Sprintf("%s.%s.svc", mmv2alpha1.ResourceName(p.Spec.PluginID), p.Namespace),
-			Port:                      PortMTLS,
-			SAN:                       mmv2alpha1.PluginSAN(p.Spec.PluginID, p.Namespace),
-			ConfigSource:              configSource,
-			ApprovedPermissionsSha256: p.Spec.PermissionsSHA256,
-			AcknowledgedCapabilities:  append([]string(nil), p.Spec.AcknowledgedCapabilities...),
-			StaticFilters:             p.Spec.StaticFilters,
+			PluginID:                           p.Spec.PluginID,
+			DNSSlug:                            mmv2alpha1.DNSSlug(p.Spec.PluginID),
+			PGSlug:                             mmv2alpha1.PGSlug(p.Spec.PluginID),
+			Placement:                          placement,
+			SkipDeactivateOnPlacementMigration: skipDeactivate,
+			Runtime:                            p.EffectiveRuntime(),
+			Service:                            fmt.Sprintf("%s.%s.svc", mmv2alpha1.ResourceName(p.Spec.PluginID), p.Namespace),
+			Port:                               PortMTLS,
+			SAN:                                mmv2alpha1.PluginSAN(p.Spec.PluginID, p.Namespace),
+			ConfigSource:                       configSource,
+			ApprovedPermissionsSha256:          p.Spec.PermissionsSHA256,
+			AcknowledgedCapabilities:           append([]string(nil), p.Spec.AcknowledgedCapabilities...),
+			StaticFilters:                      p.Spec.StaticFilters,
 		})
 	}
 

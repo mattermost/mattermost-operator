@@ -150,6 +150,16 @@ func (r *MattermostPluginReconciler) Reconcile(ctx context.Context, req ctrl.Req
 		}
 		return ctrl.Result{}, nil
 	}
+	if err := pluginres.ValidateClosedGuardReplicas(p); err != nil {
+		reqLogger.Info("Rejecting closed-guard Mode 4 rollout with fewer than 2 replicas", "reason", err.Error())
+		p.Status.State = mmv2alpha1.PluginStateFailed
+		r.setCondition(p, ConditionPreflightFailed, metav1.ConditionTrue, "ClosedGuardMinReplicas", err.Error())
+		r.setCondition(p, ConditionReady, metav1.ConditionFalse, "ClosedGuardMinReplicas", err.Error())
+		if updateErr := r.Status().Update(ctx, p); updateErr != nil {
+			return ctrl.Result{}, updateErr
+		}
+		return ctrl.Result{}, nil
+	}
 	r.setCondition(p, ConditionPreflightFailed, metav1.ConditionFalse, "PreflightPassed", "Preflight checks passed")
 
 	// Enforce GitOps approval and Critical capability acknowledgements (leaves existing Deployment running).
@@ -278,12 +288,19 @@ func (r *MattermostPluginReconciler) Reconcile(ctx context.Context, req ctrl.Req
 	desired := p.EffectiveReplicas()
 	p.Status.Replicas = dep.Status.Replicas
 	p.Status.ReadyReplicas = dep.Status.ReadyReplicas
+	p.Status.Cutover = pluginres.EvaluateCutover(p, dep.Status.ReadyReplicas)
 
 	if dep.Status.ReadyReplicas >= desired && dep.Status.UpdatedReplicas >= desired {
 		p.Status.State = mmv2alpha1.PluginStateReady
 		r.setCondition(p, ConditionReady, metav1.ConditionTrue, "AllReplicasReady",
 			fmt.Sprintf("%d/%d plugin replicas ready", dep.Status.ReadyReplicas, desired))
-		return ctrl.Result{}, r.Status().Update(ctx, p)
+		if err := r.Status().Update(ctx, p); err != nil {
+			return ctrl.Result{}, err
+		}
+		if err := r.reconcileRegistryConfigMap(ctx, mm); err != nil {
+			return ctrl.Result{}, fmt.Errorf("sync registry ConfigMap after cutover: %w", err)
+		}
+		return ctrl.Result{}, nil
 	}
 
 	p.Status.State = mmv2alpha1.PluginStateReconciling
@@ -291,6 +308,9 @@ func (r *MattermostPluginReconciler) Reconcile(ctx context.Context, req ctrl.Req
 		fmt.Sprintf("%d/%d plugin replicas ready", dep.Status.ReadyReplicas, desired))
 	if err := r.Status().Update(ctx, p); err != nil {
 		return ctrl.Result{}, err
+	}
+	if err := r.reconcileRegistryConfigMap(ctx, mm); err != nil {
+		return ctrl.Result{}, fmt.Errorf("sync registry ConfigMap during predeploy: %w", err)
 	}
 	return ctrl.Result{RequeueAfter: requeueNotReady}, nil
 }

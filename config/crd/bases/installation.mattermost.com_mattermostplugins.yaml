@@ -546,6 +546,20 @@ spec:
                 - cr
                 - console
                 type: string
+              cutover:
+                description: Cutover orchestrates zero-downtime live Mode 1 -> Mode
+                  2/4 cutover and rollback (§4.2).
+                properties:
+                  enabled:
+                    description: |-
+                      Enabled pre-deploys remote pods while keeping registry placement at inProcess
+                      (with skipDeactivateOnPlacementMigration=true) until remote pods report Ready.
+                    type: boolean
+                  rollback:
+                    description: Rollback flips registry placement back to inProcess
+                      before draining remote pods.
+                    type: boolean
+                type: object
               database:
                 description: Database configures database isolation tier, opt-out
                   secrets, and provisioning.
@@ -811,6 +825,10 @@ spec:
                   - name
                   type: object
                 type: array
+              hasClosedGuard:
+                description: HasClosedGuard marks that this plugin registers fail-closed
+                  hooks (requires replicas >= 2 in Mode 4; §4.2).
+                type: boolean
               image:
                 description: |-
                   Image is the container image for the plugin or plugin-runner pod.
@@ -1606,6 +1624,29 @@ spec:
                   - type
                   type: object
                 type: array
+              cutover:
+                description: Cutover tracks the live Mode 1 -> Mode 2/4 cutover/rollback
+                  state machine.
+                properties:
+                  activePlacement:
+                    description: PluginPlacement selects whether a plugin runs in-process
+                      on Core or as a remote pod.
+                    enum:
+                    - inProcess
+                    - remote
+                    type: string
+                  phase:
+                    description: CutoverPhase tracks live Mode 1 -> Mode 2/4 placement
+                      cutover and rollback (§4.2).
+                    enum:
+                    - idle
+                    - predeploying
+                    - active
+                    - rolling_back
+                    type: string
+                  skipDeactivateOnPlacementMigration:
+                    type: boolean
+                type: object
               database:
                 description: Database reports DB provisioning and rotation status.
                 properties:

@@ -90,6 +90,35 @@ const (
 	RotationStateConverged   RotationState = "converged"
 )
 
+// CutoverPhase tracks live Mode 1 -> Mode 2/4 placement cutover and rollback (§4.2).
+// +kubebuilder:validation:Enum=idle;predeploying;active;rolling_back
+type CutoverPhase string
+
+const (
+	CutoverPhaseIdle         CutoverPhase = "idle"
+	CutoverPhasePredeploying CutoverPhase = "predeploying"
+	CutoverPhaseActive       CutoverPhase = "active"
+	CutoverPhaseRollingBack  CutoverPhase = "rolling_back"
+)
+
+// PluginCutoverSpec configures zero-downtime live Mode 1 -> Mode 2/4 cutover and rollback (§4.2).
+type PluginCutoverSpec struct {
+	// Enabled pre-deploys remote pods while keeping registry placement at inProcess
+	// (with skipDeactivateOnPlacementMigration=true) until remote pods report Ready.
+	// +optional
+	Enabled bool `json:"enabled,omitempty"`
+	// Rollback flips registry placement back to inProcess before draining remote pods.
+	// +optional
+	Rollback bool `json:"rollback,omitempty"`
+}
+
+// PluginCutoverStatus records the live cutover phase and effective registry placement.
+type PluginCutoverStatus struct {
+	Phase                              CutoverPhase    `json:"phase,omitempty"`
+	ActivePlacement                    PluginPlacement `json:"activePlacement,omitempty"`
+	SkipDeactivateOnPlacementMigration bool            `json:"skipDeactivateOnPlacementMigration,omitempty"`
+}
+
 const (
 	// AnnotationServerSHA is set on the parent Mattermost CR to declare the Core
 	// server git SHA for Mode 2 plugin-runner version-skew verification.
@@ -428,6 +457,14 @@ type MattermostPluginSpec struct {
 	// +optional
 	OnInstall *PluginOnInstallSpec `json:"onInstall,omitempty"`
 
+	// HasClosedGuard marks that this plugin registers fail-closed hooks (requires replicas >= 2 in Mode 4; §4.2).
+	// +optional
+	HasClosedGuard bool `json:"hasClosedGuard,omitempty"`
+
+	// Cutover orchestrates zero-downtime live Mode 1 -> Mode 2/4 cutover and rollback (§4.2).
+	// +optional
+	Cutover *PluginCutoverSpec `json:"cutover,omitempty"`
+
 	// Resources specifies CPU/memory requests and limits for the plugin container.
 	// +optional
 	Resources corev1.ResourceRequirements `json:"resources,omitempty"`
@@ -541,6 +578,9 @@ type MattermostPluginStatus struct {
 	// SelfTestJobName records the most recent NetworkPolicy egress self-test Job name.
 	// +optional
 	SelfTestJobName string `json:"selfTestJobName,omitempty"`
+	// Cutover tracks the live Mode 1 -> Mode 2/4 cutover/rollback state machine.
+	// +optional
+	Cutover *PluginCutoverStatus `json:"cutover,omitempty"`
 	// Conditions represent the latest available observations of the plugin's state.
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`

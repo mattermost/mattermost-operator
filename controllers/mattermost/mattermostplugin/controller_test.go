@@ -472,3 +472,70 @@ func TestPairedRoleRotationControllerLifecycle(t *testing.T) {
 	assert.Equal(t, "b", pluginCR.Status.Database.ActiveSlot)
 	assert.Equal(t, int64(2), pluginCR.Status.Database.DSNGeneration)
 }
+
+func TestLiveCutoverAndRollbackUpdatesRegistryAtomically(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	mm := &mmv1beta.Mattermost{
+		ObjectMeta: metav1.ObjectMeta{Name: "mm-prod", Namespace: "mattermost"},
+	}
+	pluginCR := &mmv2alpha1.MattermostPlugin{
+		ObjectMeta: metav1.ObjectMeta{Name: "boards-cutover", Namespace: "mattermost", Generation: 1},
+		Spec: mmv2alpha1.MattermostPluginSpec{
+			PluginID:          "com.mattermost.boardsv2",
+			MattermostRef:     corev1.LocalObjectReference{Name: "mm-prod"},
+			Placement:         mmv2alpha1.PluginPlacementRemote,
+			Runtime:           mmv2alpha1.PluginRuntimeV2,
+			Image:             "mattermost/plugin-boards@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+			PermissionsSHA256: "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+			Replicas:          int32Ptr(2),
+			HasClosedGuard:    true,
+			Cutover:           &mmv2alpha1.PluginCutoverSpec{Enabled: true},
+		},
+	}
+
+	r, c := newFakeReconciler(t, func() time.Time { return now }, mm, pluginCR)
+	req := ctrl.Request{NamespacedName: types.NamespacedName{Name: "boards-cutover", Namespace: "mattermost"}}
+	ctx := context.Background()
+
+	// 1. Predeploying: Deployment created, registry.yaml stays inProcess with SkipDeactivate=true.
+	_, err := r.Reconcile(ctx, req)
+	require.NoError(t, err)
+
+	readRegistry := func() pluginres.RegistryEntry {
+		cm := &corev1.ConfigMap{}
+		require.NoError(t, c.Get(ctx, types.NamespacedName{Name: mmv2alpha1.RegistryConfigMapName("mm-prod"), Namespace: "mattermost"}, cm))
+		var doc pluginres.RegistryDocument
+		require.NoError(t, yaml.Unmarshal([]byte(cm.Data[pluginres.RegistryYAMLKey]), &doc))
+		require.Len(t, doc.Plugins, 1)
+		return doc.Plugins[0]
+	}
+
+	e1 := readRegistry()
+	assert.Equal(t, mmv2alpha1.PluginPlacementInProcess, e1.Placement)
+	assert.True(t, e1.SkipDeactivateOnPlacementMigration)
+
+	// 2. Mark 2/2 replicas Ready -> registry.yaml flips atomically to remote!
+	dep := &appsv1.Deployment{}
+	require.NoError(t, c.Get(ctx, types.NamespacedName{Name: mmv2alpha1.ResourceName("com.mattermost.boardsv2"), Namespace: "mattermost"}, dep))
+	dep.Status.Replicas = 2
+	dep.Status.ReadyReplicas = 2
+	dep.Status.UpdatedReplicas = 2
+	require.NoError(t, c.Status().Update(ctx, dep))
+
+	_, err = r.Reconcile(ctx, req)
+	require.NoError(t, err)
+	e2 := readRegistry()
+	assert.Equal(t, mmv2alpha1.PluginPlacementRemote, e2.Placement)
+	assert.False(t, e2.SkipDeactivateOnPlacementMigration)
+
+	// 3. Rollback -> flips registry.yaml immediately back to inProcess.
+	require.NoError(t, c.Get(ctx, req.NamespacedName, pluginCR))
+	pluginCR.Spec.Cutover.Rollback = true
+	require.NoError(t, c.Update(ctx, pluginCR))
+	_, err = r.Reconcile(ctx, req)
+	require.NoError(t, err)
+
+	e3 := readRegistry()
+	assert.Equal(t, mmv2alpha1.PluginPlacementInProcess, e3.Placement)
+	assert.True(t, e3.SkipDeactivateOnPlacementMigration)
+}
