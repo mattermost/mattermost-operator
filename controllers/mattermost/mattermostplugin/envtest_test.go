@@ -287,4 +287,30 @@ func TestMattermostPluginEnvtestE2E(t *testing.T) {
 	}, 10*time.Second, 100*time.Millisecond)
 	assert.Equal(t, int32(2), *hpa.Spec.MinReplicas)
 	assert.Equal(t, int32(6), hpa.Spec.MaxReplicas)
+
+	// 6. Validate all Wave 1-4 reference CR samples against real Kubernetes OpenAPI CRD schema + preflight.
+	sampleNS := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "waves-e2e"}}
+	require.NoError(t, k8sClient.Create(ctx, sampleNS))
+	sampleMM := &mmv1beta.Mattermost{
+		ObjectMeta: metav1.ObjectMeta{Name: "mm-example", Namespace: sampleNS.Name},
+		Spec:       mmv1beta.MattermostSpec{Image: "mattermost/mattermost-enterprise-edition", Version: "10.0.0"},
+	}
+	require.NoError(t, k8sClient.Create(ctx, sampleMM))
+
+	sampleFiles, err := filepath.Glob(filepath.Join("..", "..", "..", "config", "samples", "plugin-v2", "wave*.yaml"))
+	require.NoError(t, err)
+	require.Len(t, sampleFiles, 5)
+
+	for _, f := range sampleFiles {
+		raw, readErr := os.ReadFile(f)
+		require.NoError(t, readErr)
+		sample := &mmv2alpha1.MattermostPlugin{}
+		require.NoError(t, yaml.Unmarshal(raw, sample), "unmarshal %s", f)
+		sample.Namespace = sampleNS.Name
+		require.NoError(t, k8sClient.Create(ctx, sample), "create %s", f)
+		require.NoError(t, pluginres.ValidateDigestPinned(sample), "digest pin %s", f)
+		require.Empty(t, pluginres.ValidateConsent(sample), "consent %s", f)
+		require.NoError(t, pluginres.ValidateDatabaseBudget(sample), "db budget %s", f)
+		require.NoError(t, pluginres.ValidateClosedGuardReplicas(sample), "closed guard %s", f)
+	}
 }

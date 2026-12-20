@@ -95,6 +95,9 @@ func (r *MattermostPluginReconciler) Reconcile(ctx context.Context, req ctrl.Req
 		}
 		return ctrl.Result{}, err
 	}
+	defer func() {
+		recordPluginMetrics(p)
+	}()
 
 	mm := &mmv1beta.Mattermost{}
 	if err := r.Get(ctx, types.NamespacedName{Name: p.Spec.MattermostRef.Name, Namespace: p.Namespace}, mm); err != nil {

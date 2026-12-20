@@ -1,0 +1,24 @@
+apiVersion: installation.mattermost.com/v2alpha1
+kind: MattermostPlugin
+metadata:
+  name: wave4-legal-hold
+spec:
+  pluginID: com.mattermost.plugin-legal-hold
+  mattermostRef:
+    name: mm-example
+  placement: remote
+  runtime: v2
+  image: mattermost/plugin-legal-hold@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+  permissionsSha256: "5555555555555555555555555555555555555555555555555555555555555555"
+  acknowledgedCapabilities:
+    - db:compliance_views
+  replicas: 1
+  database:
+    tier: compliance_views
+    poolerMode: direct
+    maxOpenConns: 8
+    provisioner:
+      image: mattermost/plugin-db-provisioner:v2.0.0
+      coreDBSecretName: mm-example-db
+  tls:
+    mode: operator-ca

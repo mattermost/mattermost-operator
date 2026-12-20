@@ -1,0 +1,26 @@
+apiVersion: installation.mattermost.com/v2alpha1
+kind: MattermostPlugin
+metadata:
+  name: wave1-github
+spec:
+  pluginID: github
+  mattermostRef:
+    name: mm-example
+  placement: remote
+  runtime: v2
+  image: mattermost/plugin-github@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+  permissionsSha256: "1111111111111111111111111111111111111111111111111111111111111111"
+  replicas: 2
+  staticFilters:
+    MessageWillBePosted:
+      messageContains:
+        - "github.com/"
+  database:
+    tier: none
+  networkPolicy:
+    egress:
+      additionalHosts:
+        - api.github.com
+      fqdnEngine: none
+  tls:
+    mode: operator-ca
