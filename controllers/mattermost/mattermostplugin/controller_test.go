@@ -288,11 +288,12 @@ func TestMode4ProvisionerJobReconcile(t *testing.T) {
 	pluginCR := &mmv2alpha1.MattermostPlugin{
 		ObjectMeta: metav1.ObjectMeta{Name: "weave", Namespace: "mattermost"},
 		Spec: mmv2alpha1.MattermostPluginSpec{
-			PluginID:      "com.mattermost.weave",
-			MattermostRef: corev1.LocalObjectReference{Name: "mm-prod"},
-			Runtime:       mmv2alpha1.PluginRuntimeV2,
-			Image:         "mattermost/plugin-weave@sha256:deadbeef",
-			Replicas:      int32Ptr(1),
+			PluginID:          "com.mattermost.weave",
+			MattermostRef:     corev1.LocalObjectReference{Name: "mm-prod"},
+			Runtime:           mmv2alpha1.PluginRuntimeV2,
+			Image:             "mattermost/plugin-weave@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+			PermissionsSHA256: "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+			Replicas:          int32Ptr(1),
 			Database: mmv2alpha1.PluginDatabaseSpec{
 				Tier:         mmv2alpha1.PluginDatabaseTierOwnTables,
 				MaxOpenConns: 20,
@@ -315,4 +316,75 @@ func TestMode4ProvisionerJobReconcile(t *testing.T) {
 	job := &batchv1.Job{}
 	require.NoError(t, c.Get(ctx, types.NamespacedName{Name: jobName, Namespace: "mattermost"}, job))
 	assert.Equal(t, "mattermost/plugin-db-provisioner:v2.0.0", job.Spec.Template.Spec.Containers[0].Image)
+}
+
+func TestGitOpsApprovalGateDigestPinAndSharedRoleSecretMirror(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	mm := &mmv1beta.Mattermost{
+		ObjectMeta: metav1.ObjectMeta{Name: "mm-prod", Namespace: "mattermost"},
+	}
+	coreDBSecret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:            "mm-prod-db",
+			Namespace:       "mattermost",
+			ResourceVersion: "101",
+		},
+		Data: map[string][]byte{"primary.dsn": []byte("postgres://shared")},
+	}
+	validDigest := "mattermost/plugin-boards@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	validHash := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+	pluginCR := &mmv2alpha1.MattermostPlugin{
+		ObjectMeta: metav1.ObjectMeta{Name: "boards", Namespace: "mattermost", Generation: 1},
+		Spec: mmv2alpha1.MattermostPluginSpec{
+			PluginID:      "com.mattermost.boardsv2",
+			MattermostRef: corev1.LocalObjectReference{Name: "mm-prod"},
+			Runtime:       mmv2alpha1.PluginRuntimeV2,
+			Image:         "mattermost/plugin-boards:v2-unpinned",
+			Replicas:      int32Ptr(1),
+			Database: mmv2alpha1.PluginDatabaseSpec{
+				Tier:                   mmv2alpha1.PluginDatabaseTierOwnTables,
+				SharedRoleOptIn:        true,
+				SharedCoreDBSecretName: "mm-prod-db",
+			},
+		},
+	}
+
+	r, c := newFakeReconciler(t, func() time.Time { return now }, mm, coreDBSecret, pluginCR)
+	req := ctrl.Request{NamespacedName: types.NamespacedName{Name: "boards", Namespace: "mattermost"}}
+	ctx := context.Background()
+
+	// 1. Unpinned Mode 4 image rejected.
+	_, err := r.Reconcile(ctx, req)
+	require.NoError(t, err)
+	require.NoError(t, c.Get(ctx, req.NamespacedName, pluginCR))
+	assert.Equal(t, mmv2alpha1.PluginStateFailed, pluginCR.Status.State)
+
+	// 2. Pin image, but omit db:shared_role acknowledgement -> ApprovalRequired.
+	pluginCR.Spec.Image = validDigest
+	pluginCR.Spec.PermissionsSHA256 = validHash
+	pluginCR.Generation = 2
+	require.NoError(t, c.Update(ctx, pluginCR))
+
+	_, err = r.Reconcile(ctx, req)
+	require.NoError(t, err)
+	require.NoError(t, c.Get(ctx, req.NamespacedName, pluginCR))
+	assert.Equal(t, mmv2alpha1.PluginStateApprovalRequired, pluginCR.Status.State)
+
+	// 3. Acknowledge db:shared_role -> reconciles Deployment with mirrored secret ResourceVersion annotation.
+	pluginCR.Spec.AcknowledgedCapabilities = []string{pluginres.CapabilityDBSharedRole}
+	pluginCR.Generation = 3
+	require.NoError(t, c.Update(ctx, pluginCR))
+
+	_, err = r.Reconcile(ctx, req)
+	require.NoError(t, err)
+	require.NoError(t, c.Get(ctx, req.NamespacedName, pluginCR))
+	require.NotNil(t, pluginCR.Status.Database)
+	assert.Equal(t, "shared", pluginCR.Status.Database.IsolationLevel)
+	assert.NotEmpty(t, pluginCR.Status.Database.MirroredSecretVersion)
+
+	dep := &appsv1.Deployment{}
+	require.NoError(t, c.Get(ctx, types.NamespacedName{Name: mmv2alpha1.ResourceName(pluginCR.Spec.PluginID), Namespace: "mattermost"}, dep))
+	assert.Equal(t, pluginCR.Status.Database.MirroredSecretVersion,
+		dep.Spec.Template.Annotations[pluginres.AnnotationSharedDBSecretVersion])
 }

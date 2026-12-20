@@ -64,6 +64,10 @@ spec:
                 items:
                   type: string
                 type: array
+              allowUnpinnedImage:
+                description: 'AllowUnpinnedImage opts out of Mode 4 @sha256: digest
+                  pinning for local/dev testing only.'
+                type: boolean
               bridgeSchemaVersion:
                 description: BridgeSchemaVersion declares the Mode 2 bridge schema
                   version for compatibility checks.
@@ -123,6 +127,16 @@ spec:
                           Job ServiceAccount.
                         type: string
                     type: object
+                  sharedCoreDBSecretName:
+                    description: |-
+                      SharedCoreDBSecretName names the Core DB Secret whose ResourceVersion is mirrored to
+                      remote pods opted into shared-role mode so Core secret rotations roll plugin pods (S13).
+                    type: string
+                  sharedRoleOptIn:
+                    description: |-
+                      SharedRoleOptIn explicitly opts a v2 plugin into the discouraged shared-role fallback
+                      (requires "db:shared_role" in spec.acknowledgedCapabilities; DEC-6).
+                    type: boolean
                   tier:
                     default: none
                     description: Tier selects the database isolation tier. Defaults
@@ -281,8 +295,9 @@ spec:
                   type: object
                 type: array
               image:
-                description: Image is the container image for the plugin or plugin-runner
-                  pod.
+                description: |-
+                  Image is the container image for the plugin or plugin-runner pod.
+                  Mode 4 (runtime: v2) requires digest-pinned @sha256: references unless allowUnpinnedImage is true.
                 minLength: 1
                 type: string
               imagePullPolicy:
@@ -1039,6 +1054,14 @@ spec:
                     description: DSNGeneration is incremented on each credential rotation.
                     format: int64
                     type: integer
+                  isolationLevel:
+                    description: IsolationLevel records the expected/measured DB isolation
+                      level ("isolated", "plugin-tier", "shared", "external-unverified").
+                    type: string
+                  mirroredSecretVersion:
+                    description: MirroredSecretVersion records the Core DB Secret
+                      ResourceVersion mirrored to shared-role pods.
+                    type: string
                   provisionerJobName:
                     description: ProvisionerJobName is the most recent Provisioner
                       Job created for this plugin.

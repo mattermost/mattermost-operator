@@ -30,10 +30,13 @@ import (
 )
 
 const (
-	ConditionReady       = "Ready"
-	ConditionVersionSkew = "VersionSkew"
-	ConditionTLSReady    = "TLSReady"
-	ConditionDBReady     = "DatabaseReady"
+	ConditionReady            = "Ready"
+	ConditionVersionSkew      = "VersionSkew"
+	ConditionApprovalRequired = "ApprovalRequired"
+	ConditionPreflightFailed  = "PreflightFailed"
+	ConditionSharedRoleWarn   = "SharedRoleWarning"
+	ConditionTLSReady         = "TLSReady"
+	ConditionDBReady          = "DatabaseReady"
 
 	requeueNotReady = 10 * time.Second
 )
@@ -122,6 +125,32 @@ func (r *MattermostPluginReconciler) Reconcile(ctx context.Context, req ctrl.Req
 	}
 	r.setCondition(p, ConditionVersionSkew, metav1.ConditionFalse, "VersionCompatible", "Runner matches Core version")
 
+	// Enforce Mode 4 OCI digest pinning before mutating Deployment so existing replicas keep serving.
+	if err := pluginres.ValidateDigestPinned(p); err != nil {
+		reqLogger.Info("Rejecting plugin rollout due to unpinned Mode 4 image", "reason", err.Error())
+		p.Status.State = mmv2alpha1.PluginStateFailed
+		r.setCondition(p, ConditionPreflightFailed, metav1.ConditionTrue, "UnpinnedImage", err.Error())
+		r.setCondition(p, ConditionReady, metav1.ConditionFalse, "UnpinnedImage", err.Error())
+		if updateErr := r.Status().Update(ctx, p); updateErr != nil {
+			return ctrl.Result{}, updateErr
+		}
+		return ctrl.Result{}, nil
+	}
+	r.setCondition(p, ConditionPreflightFailed, metav1.ConditionFalse, "PreflightPassed", "Preflight checks passed")
+
+	// Enforce GitOps approval and Critical capability acknowledgements (leaves existing Deployment running).
+	if consentReason := pluginres.ValidateConsent(p); consentReason != "" {
+		reqLogger.Info("Blocking plugin rollout pending GitOps approval", "reason", consentReason)
+		p.Status.State = mmv2alpha1.PluginStateApprovalRequired
+		r.setCondition(p, ConditionApprovalRequired, metav1.ConditionTrue, "ConsentRequired", consentReason)
+		r.setCondition(p, ConditionReady, metav1.ConditionFalse, "ConsentRequired", consentReason)
+		if updateErr := r.Status().Update(ctx, p); updateErr != nil {
+			return ctrl.Result{}, updateErr
+		}
+		return ctrl.Result{}, nil
+	}
+	r.setCondition(p, ConditionApprovalRequired, metav1.ConditionFalse, "Approved", "Required capabilities and permissions hash acknowledged")
+
 	// Always keep the installation's registry.yaml ConfigMap in sync.
 	if err := r.reconcileRegistryConfigMap(ctx, mm); err != nil {
 		return ctrl.Result{}, fmt.Errorf("reconcile registry ConfigMap: %w", err)
@@ -189,7 +218,7 @@ func (r *MattermostPluginReconciler) Reconcile(ctx context.Context, req ctrl.Req
 	}
 
 	// Reconcile Deployment and read observed replica readiness.
-	dep, err := r.reconcileDeployment(ctx, p, tlsSecretName, dbSecretName)
+	dep, err := r.reconcileDeployment(ctx, p, tlsSecretName, dbSecretName, dbStatus)
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("reconcile Deployment: %w", err)
 	}
@@ -439,15 +468,43 @@ func (r *MattermostPluginReconciler) reconcilePluginTLS(ctx context.Context, p *
 
 func (r *MattermostPluginReconciler) reconcileDatabase(ctx context.Context, p *mmv2alpha1.MattermostPlugin) (string, *mmv2alpha1.PluginDatabaseStatus, error) {
 	if !p.RequiresDatabase() {
+		r.setCondition(p, ConditionSharedRoleWarn, metav1.ConditionFalse, "NotShared", "Plugin does not use shared-role fallback")
 		return "", &mmv2alpha1.PluginDatabaseStatus{
 			RotationState: mmv2alpha1.RotationStateIdle,
 		}, nil
 	}
 
+	if p.Spec.Database.SharedRoleOptIn {
+		r.setCondition(p, ConditionSharedRoleWarn, metav1.ConditionTrue, "SharedRoleFallback",
+			"Discouraged db:shared_role fallback active; plugin shares Core's DB user")
+		secretName := p.Spec.Database.SharedCoreDBSecretName
+		if secretName == "" {
+			secretName = p.Spec.Database.ExistingSecret
+		}
+		if secretName == "" {
+			return "", nil, fmt.Errorf("database.sharedCoreDBSecretName or database.existingSecret is required when sharedRoleOptIn is true")
+		}
+		mirroredVersion := ""
+		coreSecret := &corev1.Secret{}
+		if err := r.Get(ctx, types.NamespacedName{Name: secretName, Namespace: p.Namespace}, coreSecret); err == nil {
+			mirroredVersion = coreSecret.ResourceVersion
+		} else if !k8sErrors.IsNotFound(err) {
+			return "", nil, err
+		}
+		return secretName, &mmv2alpha1.PluginDatabaseStatus{
+			RotationState:         mmv2alpha1.RotationStateIdle,
+			SecretName:            secretName,
+			IsolationLevel:        "shared",
+			MirroredSecretVersion: mirroredVersion,
+		}, nil
+	}
+	r.setCondition(p, ConditionSharedRoleWarn, metav1.ConditionFalse, "NotShared", "Plugin uses dedicated DB credentials")
+
 	if p.Spec.Database.ExistingSecret != "" {
 		return p.Spec.Database.ExistingSecret, &mmv2alpha1.PluginDatabaseStatus{
-			RotationState: mmv2alpha1.RotationStateIdle,
-			SecretName:    p.Spec.Database.ExistingSecret,
+			RotationState:  mmv2alpha1.RotationStateIdle,
+			SecretName:     p.Spec.Database.ExistingSecret,
+			IsolationLevel: "isolated",
 		}, nil
 	}
 	if p.Spec.Database.ExternalDsnSecret != "" {
@@ -455,17 +512,19 @@ func (r *MattermostPluginReconciler) reconcileDatabase(ctx context.Context, p *m
 			return "", nil, fmt.Errorf("database.externalDsnSecret is only permitted when database.tier is own_tables")
 		}
 		return p.Spec.Database.ExternalDsnSecret, &mmv2alpha1.PluginDatabaseStatus{
-			RotationState: mmv2alpha1.RotationStateIdle,
-			SecretName:    p.Spec.Database.ExternalDsnSecret,
+			RotationState:  mmv2alpha1.RotationStateIdle,
+			SecretName:     p.Spec.Database.ExternalDsnSecret,
+			IsolationLevel: "external-unverified",
 		}, nil
 	}
 
 	dbSecretName := mmv2alpha1.DBSecretName(p.Spec.PluginID)
 	status := &mmv2alpha1.PluginDatabaseStatus{
-		RotationState: mmv2alpha1.RotationStateIdle,
-		ActiveSlot:    "a",
-		DSNGeneration: 1,
-		SecretName:    dbSecretName,
+		RotationState:  mmv2alpha1.RotationStateIdle,
+		ActiveSlot:     "a",
+		DSNGeneration:  1,
+		SecretName:     dbSecretName,
+		IsolationLevel: "isolated",
 	}
 	if p.Status.Database != nil && p.Status.Database.DSNGeneration > 0 {
 		status.DSNGeneration = p.Status.Database.DSNGeneration
@@ -566,8 +625,14 @@ func (r *MattermostPluginReconciler) reconcileHeadlessService(ctx context.Contex
 	return r.Update(ctx, existing)
 }
 
-func (r *MattermostPluginReconciler) reconcileDeployment(ctx context.Context, p *mmv2alpha1.MattermostPlugin, tlsSecretName, dbSecretName string) (*appsv1.Deployment, error) {
+func (r *MattermostPluginReconciler) reconcileDeployment(ctx context.Context, p *mmv2alpha1.MattermostPlugin, tlsSecretName, dbSecretName string, dbStatus *mmv2alpha1.PluginDatabaseStatus) (*appsv1.Deployment, error) {
 	desired := pluginres.BuildDeployment(p, tlsSecretName, dbSecretName)
+	if dbStatus != nil && dbStatus.MirroredSecretVersion != "" {
+		if desired.Spec.Template.Annotations == nil {
+			desired.Spec.Template.Annotations = map[string]string{}
+		}
+		desired.Spec.Template.Annotations[pluginres.AnnotationSharedDBSecretVersion] = dbStatus.MirroredSecretVersion
+	}
 	existing := &appsv1.Deployment{}
 	err := r.Get(ctx, types.NamespacedName{Name: desired.Name, Namespace: desired.Namespace}, existing)
 	if k8sErrors.IsNotFound(err) {

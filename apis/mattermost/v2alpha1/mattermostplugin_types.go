@@ -137,6 +137,16 @@ type PluginDatabaseSpec struct {
 	// +optional
 	LegacySharedOptIn bool `json:"legacySharedOptIn,omitempty"`
 
+	// SharedRoleOptIn explicitly opts a v2 plugin into the discouraged shared-role fallback
+	// (requires "db:shared_role" in spec.acknowledgedCapabilities; DEC-6).
+	// +optional
+	SharedRoleOptIn bool `json:"sharedRoleOptIn,omitempty"`
+
+	// SharedCoreDBSecretName names the Core DB Secret whose ResourceVersion is mirrored to
+	// remote pods opted into shared-role mode so Core secret rotations roll plugin pods (S13).
+	// +optional
+	SharedCoreDBSecretName string `json:"sharedCoreDBSecretName,omitempty"`
+
 	// ExistingSecret references a DBA/Vault/CNPG pre-provisioned Secret containing primary.dsn.
 	// +optional
 	ExistingSecret string `json:"existingSecret,omitempty"`
@@ -274,8 +284,13 @@ type MattermostPluginSpec struct {
 	Runtime PluginRuntime `json:"runtime,omitempty"`
 
 	// Image is the container image for the plugin or plugin-runner pod.
+	// Mode 4 (runtime: v2) requires digest-pinned @sha256: references unless allowUnpinnedImage is true.
 	// +kubebuilder:validation:MinLength=1
 	Image string `json:"image"`
+
+	// AllowUnpinnedImage opts out of Mode 4 @sha256: digest pinning for local/dev testing only.
+	// +optional
+	AllowUnpinnedImage bool `json:"allowUnpinnedImage,omitempty"`
 
 	// ImagePullPolicy overrides the container image pull policy.
 	// +optional
@@ -375,6 +390,10 @@ type PluginDatabaseStatus struct {
 	SecretName string `json:"secretName,omitempty"`
 	// ProvisionerJobName is the most recent Provisioner Job created for this plugin.
 	ProvisionerJobName string `json:"provisionerJobName,omitempty"`
+	// IsolationLevel records the expected/measured DB isolation level ("isolated", "plugin-tier", "shared", "external-unverified").
+	IsolationLevel string `json:"isolationLevel,omitempty"`
+	// MirroredSecretVersion records the Core DB Secret ResourceVersion mirrored to shared-role pods.
+	MirroredSecretVersion string `json:"mirroredSecretVersion,omitempty"`
 }
 
 // MattermostPluginStatus defines the observed state of a MattermostPlugin.
@@ -481,7 +500,7 @@ func (p *MattermostPlugin) EffectiveDatabaseTier() PluginDatabaseTier {
 
 // RequiresDatabase returns true if the plugin receives database credentials and :5432 egress.
 func (p *MattermostPlugin) RequiresDatabase() bool {
-	if p.EffectiveDatabaseTier() != PluginDatabaseTierNone {
+	if p.EffectiveDatabaseTier() != PluginDatabaseTierNone || p.Spec.Database.SharedRoleOptIn {
 		return true
 	}
 	return p.EffectiveRuntime() == PluginRuntimeRunner && p.Spec.Database.LegacySharedOptIn
