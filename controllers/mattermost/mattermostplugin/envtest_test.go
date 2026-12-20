@@ -15,6 +15,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
+	autoscalingv2 "k8s.io/api/autoscaling/v2"
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	policyv1 "k8s.io/api/policy/v1"
@@ -203,4 +205,86 @@ func TestMattermostPluginEnvtestE2E(t *testing.T) {
 	require.NoError(t, k8sClient.Get(ctx, resKey, &dep))
 	assert.Equal(t, "mattermost/plugin-runner:sha-e2e-001", dep.Spec.Template.Spec.Containers[0].Image,
 		"Existing Deployment image must remain unchanged after version-skew rejection")
+
+	// 5. Mode 4 (v2) E2E: ApprovalRequired -> OnInstall Job gating -> HPA + NetPol self-test.
+	validDigest := "mattermost/plugin-weave@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	validHash := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	weaveCR := &mmv2alpha1.MattermostPlugin{
+		ObjectMeta: metav1.ObjectMeta{Name: "weave-v2", Namespace: ns.Name},
+		Spec: mmv2alpha1.MattermostPluginSpec{
+			PluginID:      "com.mattermost.weave",
+			MattermostRef: corev1.LocalObjectReference{Name: mm.Name},
+			Placement:     mmv2alpha1.PluginPlacementRemote,
+			Runtime:       mmv2alpha1.PluginRuntimeV2,
+			Image:         validDigest,
+			Replicas:      int32Ptr(2),
+			Autoscaling: &mmv2alpha1.PluginAutoscalingSpec{
+				Enabled:     true,
+				MinReplicas: int32Ptr(2),
+				MaxReplicas: 6,
+			},
+			OnInstall: &mmv2alpha1.PluginOnInstallSpec{
+				Enabled:  true,
+				Revision: "v2.0.0",
+			},
+			Database: mmv2alpha1.PluginDatabaseSpec{
+				Tier:         mmv2alpha1.PluginDatabaseTierOwnTables,
+				MaxOpenConns: 24,
+				Provisioner: &mmv2alpha1.PluginProvisionerSpec{
+					Image:            "mattermost/plugin-db-provisioner:v2.0.0",
+					CoreDBSecretName: "mm-e2e-db",
+				},
+			},
+			NetworkPolicy: mmv2alpha1.PluginNetworkPolicySpec{
+				SelfTest: &mmv2alpha1.PluginNetworkPolicySelfTestSpec{
+					Enabled:        true,
+					Image:          "mattermost/netpol-probe:v1",
+					BlockedTargets: []string{"10.10.2.8:6379"},
+				},
+			},
+		},
+	}
+	require.NoError(t, k8sClient.Create(ctx, weaveCR))
+
+	// Missing permissionsSha256 blocks rollout with ApprovalRequired.
+	require.Eventually(t, func() bool {
+		var cur mmv2alpha1.MattermostPlugin
+		if err := k8sClient.Get(ctx, types.NamespacedName{Name: weaveCR.Name, Namespace: ns.Name}, &cur); err != nil {
+			return false
+		}
+		return cur.Status.State == mmv2alpha1.PluginStateApprovalRequired
+	}, 10*time.Second, 100*time.Millisecond)
+
+	// Approve permissionsSha256 -> OnInstall Job is created and gates Deployment creation.
+	require.NoError(t, k8sClient.Get(ctx, types.NamespacedName{Name: weaveCR.Name, Namespace: ns.Name}, weaveCR))
+	weaveCR.Spec.PermissionsSHA256 = validHash
+	require.NoError(t, k8sClient.Update(ctx, weaveCR))
+
+	var installJobName string
+	require.Eventually(t, func() bool {
+		var cur mmv2alpha1.MattermostPlugin
+		if err := k8sClient.Get(ctx, types.NamespacedName{Name: weaveCR.Name, Namespace: ns.Name}, &cur); err != nil {
+			return false
+		}
+		installJobName = cur.Status.OnInstallJobName
+		return installJobName != "" && cur.Status.SelfTestJobName != ""
+	}, 10*time.Second, 100*time.Millisecond)
+
+	weaveResKey := types.NamespacedName{Name: mmv2alpha1.ResourceName("com.mattermost.weave"), Namespace: ns.Name}
+	err = k8sClient.Get(ctx, weaveResKey, &appsv1.Deployment{})
+	assert.True(t, k8sErrors.IsNotFound(err), "Deployment must not be created until OnInstall Job succeeds")
+
+	// Mark OnInstall Job succeeded -> Deployment and autoscaling/v2 HPA are created.
+	var installJob batchv1.Job
+	require.NoError(t, k8sClient.Get(ctx, types.NamespacedName{Name: installJobName, Namespace: ns.Name}, &installJob))
+	installJob.Status.Succeeded = 1
+	require.NoError(t, k8sClient.Status().Update(ctx, &installJob))
+
+	var hpa autoscalingv2.HorizontalPodAutoscaler
+	require.Eventually(t, func() bool {
+		return k8sClient.Get(ctx, weaveResKey, &hpa) == nil &&
+			k8sClient.Get(ctx, weaveResKey, &appsv1.Deployment{}) == nil
+	}, 10*time.Second, 100*time.Millisecond)
+	assert.Equal(t, int32(2), *hpa.Spec.MinReplicas)
+	assert.Equal(t, int32(6), hpa.Spec.MaxReplicas)
 }

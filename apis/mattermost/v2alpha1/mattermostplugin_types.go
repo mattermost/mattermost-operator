@@ -4,6 +4,7 @@
 package v2alpha1
 
 import (
+	autoscalingv2 "k8s.io/api/autoscaling/v2"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -248,6 +249,19 @@ type PluginEgressSpec struct {
 	CoreGatewayPort int32 `json:"coreGatewayPort,omitempty"`
 }
 
+// PluginNetworkPolicySelfTestSpec configures an optional egress self-test Job verifying CNI enforcement (§1 Mode 4).
+type PluginNetworkPolicySelfTestSpec struct {
+	// Enabled spawns a short-lived self-test Job carrying the plugin's pod labels.
+	// +optional
+	Enabled bool `json:"enabled,omitempty"`
+	// Image is the probe container image used for the self-test Job.
+	// +optional
+	Image string `json:"image,omitempty"`
+	// BlockedTargets lists host:port endpoints (e.g. Core PG :5432, Valkey :6379) that MUST fail to connect.
+	// +optional
+	BlockedTargets []string `json:"blockedTargets,omitempty"`
+}
+
 // PluginNetworkPolicySpec configures Layer 3 NetworkPolicy enforcement.
 type PluginNetworkPolicySpec struct {
 	// ExistingPolicy names a customer-supplied NetworkPolicy; when set, the Operator does not generate one.
@@ -261,6 +275,44 @@ type PluginNetworkPolicySpec struct {
 	// Egress configures allow-only egress rules for the Operator-generated default-deny NetworkPolicy.
 	// +optional
 	Egress *PluginEgressSpec `json:"egress,omitempty"`
+
+	// SelfTest configures an optional CNI egress self-test Job.
+	// +optional
+	SelfTest *PluginNetworkPolicySelfTestSpec `json:"selfTest,omitempty"`
+}
+
+// PluginAutoscalingSpec configures an Operator-managed autoscaling/v2 HorizontalPodAutoscaler.
+// Scale-to-zero (minReplicas: 0) is forbidden in v2.0.
+type PluginAutoscalingSpec struct {
+	// Enabled toggles Operator-managed HPA creation.
+	// +optional
+	Enabled bool `json:"enabled,omitempty"`
+	// MinReplicas is the lower scaling bound (minimum 1; scale-to-zero forbidden).
+	// +kubebuilder:validation:Minimum=1
+	// +optional
+	MinReplicas *int32 `json:"minReplicas,omitempty"`
+	// MaxReplicas is the upper scaling bound (also used for MM_PLUGIN_POOL_DIVISOR and DB budget preflight).
+	// +kubebuilder:validation:Minimum=1
+	MaxReplicas int32 `json:"maxReplicas"`
+	// TargetCPUUtilizationPercentage sets the default CPU target when CustomMetrics is empty (defaults to 75).
+	// +optional
+	TargetCPUUtilizationPercentage *int32 `json:"targetCPUUtilizationPercentage,omitempty"`
+	// CustomMetrics optionally overrides HPA metrics (e.g. SDK v2 mm_plugin_inflight_hooks, mm_plugin_event_lag).
+	// +optional
+	CustomMetrics []autoscalingv2.MetricSpec `json:"customMetrics,omitempty"`
+}
+
+// PluginOnInstallSpec configures the cluster-once OnInstall Job (expand-and-contract migrations + webapp assets).
+type PluginOnInstallSpec struct {
+	// Enabled runs a cluster-once OnInstall Job before rolling the Deployment.
+	// +optional
+	Enabled bool `json:"enabled,omitempty"`
+	// Command optionally overrides the container command for the OnInstall Job.
+	// +optional
+	Command []string `json:"command,omitempty"`
+	// Revision optionally forces a new OnInstall Job run when bumped.
+	// +optional
+	Revision string `json:"revision,omitempty"`
 }
 
 // CertManagerIssuerRef references a namespaced cert-manager Issuer (never a shared ClusterIssuer).
@@ -361,6 +413,14 @@ type MattermostPluginSpec struct {
 	// +kubebuilder:validation:Minimum=1
 	// +optional
 	MaxReplicas *int32 `json:"maxReplicas,omitempty"`
+
+	// Autoscaling configures an Operator-managed autoscaling/v2 HorizontalPodAutoscaler.
+	// +optional
+	Autoscaling *PluginAutoscalingSpec `json:"autoscaling,omitempty"`
+
+	// OnInstall configures a cluster-once OnInstall Job executed before rolling the Deployment (§4.2).
+	// +optional
+	OnInstall *PluginOnInstallSpec `json:"onInstall,omitempty"`
 
 	// Resources specifies CPU/memory requests and limits for the plugin container.
 	// +optional
@@ -469,6 +529,12 @@ type MattermostPluginStatus struct {
 	// Database reports DB provisioning and rotation status.
 	// +optional
 	Database *PluginDatabaseStatus `json:"database,omitempty"`
+	// OnInstallJobName records the most recent cluster-once OnInstall Job name.
+	// +optional
+	OnInstallJobName string `json:"onInstallJobName,omitempty"`
+	// SelfTestJobName records the most recent NetworkPolicy egress self-test Job name.
+	// +optional
+	SelfTestJobName string `json:"selfTestJobName,omitempty"`
 	// Conditions represent the latest available observations of the plugin's state.
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
@@ -514,9 +580,12 @@ func (p *MattermostPlugin) EffectiveReplicas() int32 {
 	return *p.Spec.Replicas
 }
 
-// EffectiveMaxReplicas returns MaxReplicas if set and >= EffectiveReplicas, otherwise EffectiveReplicas.
+// EffectiveMaxReplicas returns the upper scaling bound from Autoscaling.MaxReplicas or MaxReplicas.
 func (p *MattermostPlugin) EffectiveMaxReplicas() int32 {
 	rep := p.EffectiveReplicas()
+	if p.Spec.Autoscaling != nil && p.Spec.Autoscaling.Enabled && p.Spec.Autoscaling.MaxReplicas >= rep {
+		return p.Spec.Autoscaling.MaxReplicas
+	}
 	if p.Spec.MaxReplicas == nil || *p.Spec.MaxReplicas < rep {
 		return rep
 	}

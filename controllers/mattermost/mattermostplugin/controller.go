@@ -10,6 +10,7 @@ import (
 
 	"github.com/go-logr/logr"
 	appsv1 "k8s.io/api/apps/v1"
+	autoscalingv2 "k8s.io/api/autoscaling/v2"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
@@ -77,6 +78,7 @@ func (r *MattermostPluginReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Owns(&corev1.Secret{}).
 		Owns(&networkingv1.NetworkPolicy{}).
 		Owns(&policyv1.PodDisruptionBudget{}).
+		Owns(&autoscalingv2.HorizontalPodAutoscaler{}).
 		Owns(&batchv1.Job{}).
 		Complete(r)
 }
@@ -218,14 +220,37 @@ func (r *MattermostPluginReconciler) Reconcile(ctx context.Context, req ctrl.Req
 		return ctrl.Result{}, fmt.Errorf("reconcile ServiceAccount: %w", err)
 	}
 
-	// Reconcile Layer 3 NetworkPolicy.
+	// Reconcile Layer 3 NetworkPolicy and optional egress self-test Job.
 	if err := r.reconcileNetworkPolicy(ctx, p); err != nil {
 		return ctrl.Result{}, fmt.Errorf("reconcile NetworkPolicy: %w", err)
+	}
+	if stJob := pluginres.BuildNetworkPolicySelfTestJob(p); stJob != nil {
+		if err := r.ensureJobExists(ctx, p, stJob); err != nil {
+			return ctrl.Result{}, fmt.Errorf("reconcile NetworkPolicy self-test Job: %w", err)
+		}
+		p.Status.SelfTestJobName = stJob.Name
 	}
 
 	// Reconcile headless Service for Core's EndpointSlice watcher.
 	if err := r.reconcileHeadlessService(ctx, p); err != nil {
 		return ctrl.Result{}, fmt.Errorf("reconcile headless Service: %w", err)
+	}
+
+	// Run cluster-once OnInstall Job before rolling the Deployment when enabled (§4.2).
+	if installJob := pluginres.BuildOnInstallJob(p, tlsSecretName, dbSecretName); installJob != nil {
+		if err := r.ensureJobExists(ctx, p, installJob); err != nil {
+			return ctrl.Result{}, fmt.Errorf("reconcile OnInstall Job: %w", err)
+		}
+		p.Status.OnInstallJobName = installJob.Name
+		if !r.isJobSucceeded(ctx, p.Namespace, installJob.Name) {
+			p.Status.State = mmv2alpha1.PluginStateReconciling
+			r.setCondition(p, ConditionReady, metav1.ConditionFalse, "OnInstallRunning",
+				fmt.Sprintf("Waiting for cluster-once OnInstall Job %q to complete", installJob.Name))
+			if err := r.Status().Update(ctx, p); err != nil {
+				return ctrl.Result{}, err
+			}
+			return ctrl.Result{RequeueAfter: requeueNotReady}, nil
+		}
 	}
 
 	// Reconcile Deployment and read observed replica readiness.
@@ -237,6 +262,11 @@ func (r *MattermostPluginReconciler) Reconcile(ctx context.Context, req ctrl.Req
 	// Reconcile conditional PodDisruptionBudget (minAvailable: 1 only when replicas >= 2).
 	if err := r.reconcilePDB(ctx, p); err != nil {
 		return ctrl.Result{}, fmt.Errorf("reconcile PDB: %w", err)
+	}
+
+	// Reconcile optional autoscaling/v2 HorizontalPodAutoscaler.
+	if err := r.reconcileHPA(ctx, p); err != nil {
+		return ctrl.Result{}, fmt.Errorf("reconcile HPA: %w", err)
 	}
 
 	desired := p.EffectiveReplicas()
@@ -701,12 +731,46 @@ func (r *MattermostPluginReconciler) reconcileDeployment(ctx context.Context, p 
 	if err != nil {
 		return nil, err
 	}
+	// Preserve live replica count when HPA owns scaling so the reconciler never fights HPA.
+	if p.Spec.Autoscaling != nil && p.Spec.Autoscaling.Enabled && existing.Spec.Replicas != nil {
+		desired.Spec.Replicas = existing.Spec.Replicas
+	}
 	existing.Spec = desired.Spec
 	existing.Labels = desired.Labels
 	if err := r.Update(ctx, existing); err != nil {
 		return nil, err
 	}
 	return existing, nil
+}
+
+func (r *MattermostPluginReconciler) reconcileHPA(ctx context.Context, p *mmv2alpha1.MattermostPlugin) error {
+	resName := mmv2alpha1.ResourceName(p.Spec.PluginID)
+	desired := pluginres.BuildHPA(p)
+
+	existing := &autoscalingv2.HorizontalPodAutoscaler{}
+	err := r.Get(ctx, types.NamespacedName{Name: resName, Namespace: p.Namespace}, existing)
+	if desired == nil {
+		if err == nil && metav1.IsControlledBy(existing, p) {
+			return r.Delete(ctx, existing)
+		}
+		if k8sErrors.IsNotFound(err) {
+			return nil
+		}
+		return err
+	}
+
+	if k8sErrors.IsNotFound(err) {
+		if err := controllerutil.SetControllerReference(p, desired, r.Scheme); err != nil {
+			return err
+		}
+		return r.Create(ctx, desired)
+	}
+	if err != nil {
+		return err
+	}
+	existing.Spec = desired.Spec
+	existing.Labels = desired.Labels
+	return r.Update(ctx, existing)
 }
 
 func (r *MattermostPluginReconciler) reconcilePDB(ctx context.Context, p *mmv2alpha1.MattermostPlugin) error {
@@ -780,6 +844,7 @@ func (r *MattermostPluginReconciler) cleanupRemoteResources(ctx context.Context,
 	for _, obj := range []client.Object{
 		&appsv1.Deployment{},
 		&policyv1.PodDisruptionBudget{},
+		&autoscalingv2.HorizontalPodAutoscaler{},
 		&networkingv1.NetworkPolicy{},
 		&corev1.Service{},
 	} {
