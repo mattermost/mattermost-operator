@@ -82,6 +82,17 @@ rules:
     verbs:
       - '*'
   - apiGroups:
+      - cert-manager.io
+    resources:
+      - certificates
+    verbs:
+      - get
+      - list
+      - watch
+      - create
+      - update
+      - delete
+  - apiGroups:
       - rbac.authorization.k8s.io
     resources:
       - rolebindings

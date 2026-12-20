@@ -18,6 +18,7 @@ import (
 	k8sErrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -430,8 +431,12 @@ func (r *MattermostPluginReconciler) reconcilePluginTLS(ctx context.Context, p *
 
 	secretName := mmv2alpha1.TLSSecretName(p.Spec.PluginID)
 	if mode == mmv2alpha1.PluginTLSModeCertManager {
-		if p.Spec.TLS.CertManagerIssuerRef == nil || p.Spec.TLS.CertManagerIssuerRef.Name == "" {
-			return "", nil, fmt.Errorf("tls.certManagerIssuerRef.name is required when tls.mode is cert-manager")
+		desiredCert, err := plugintls.BuildCertManagerCertificate(p)
+		if err != nil {
+			return "", nil, err
+		}
+		if err := r.reconcileUnstructured(ctx, p, desiredCert); err != nil {
+			return "", nil, err
 		}
 		return secretName, &mmv2alpha1.PluginTLSStatus{
 			SecretName: secretName,
@@ -638,6 +643,26 @@ func (r *MattermostPluginReconciler) isJobSucceeded(ctx context.Context, namespa
 		return false
 	}
 	return job.Status.Succeeded > 0
+}
+
+func (r *MattermostPluginReconciler) reconcileUnstructured(ctx context.Context, owner metav1.Object, desired *unstructured.Unstructured) error {
+	existing := &unstructured.Unstructured{}
+	existing.SetGroupVersionKind(desired.GroupVersionKind())
+	err := r.Get(ctx, types.NamespacedName{Name: desired.GetName(), Namespace: desired.GetNamespace()}, existing)
+	if k8sErrors.IsNotFound(err) {
+		if err := controllerutil.SetControllerReference(owner, desired, r.Scheme); err != nil {
+			return err
+		}
+		return r.Create(ctx, desired)
+	}
+	if err != nil {
+		return err
+	}
+	desired.SetResourceVersion(existing.GetResourceVersion())
+	if err := controllerutil.SetControllerReference(owner, desired, r.Scheme); err != nil {
+		return err
+	}
+	return r.Update(ctx, desired)
 }
 
 func (r *MattermostPluginReconciler) reconcileServiceAccount(ctx context.Context, p *mmv2alpha1.MattermostPlugin) error {
