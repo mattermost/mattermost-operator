@@ -2,11 +2,14 @@ package mattermost
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/go-logr/logr"
 	mmv1beta "github.com/mattermost/mattermost-operator/apis/mattermost/v1beta1"
+	mmv2alpha1 "github.com/mattermost/mattermost-operator/apis/mattermost/v2alpha1"
+	pluginres "github.com/mattermost/mattermost-operator/pkg/plugin"
 	pkgUtils "github.com/mattermost/mattermost-operator/pkg/utils"
 
 	rbacv1 "k8s.io/api/rbac/v1"
@@ -23,6 +26,7 @@ import (
 
 const (
 	ingressClassAnnotation = "kubernetes.io/ingress.class"
+	defaultCorePreStopSec  = int64(10)
 )
 
 // sanitizeIngressAnnotations filters out annotations that could allow arbitrary
@@ -293,8 +297,36 @@ func GenerateDeploymentV1Beta(mattermost *mmv1beta.Mattermost, db DatabaseConfig
 	}
 
 	// Base volumes
-	volumes := mattermost.Spec.Volumes
-	volumeMounts := mattermost.Spec.VolumeMounts
+	volumes := append([]corev1.Volume(nil), mattermost.Spec.Volumes...)
+	volumeMounts := append([]corev1.VolumeMount(nil), mattermost.Spec.VolumeMounts...)
+
+	// Auto-mount the Plugin v2 registry.yaml ConfigMap (optional so installations
+	// without MattermostPlugin CRs never block pod startup).
+	if mattermost.Name != "" {
+		isRegistryVolume := func(v corev1.Volume) bool { return v.Name == pluginres.PluginRegistryVolumeName }
+		if !slices.ContainsFunc(volumes, isRegistryVolume) {
+			optional := true
+			volumes = append(volumes, corev1.Volume{
+				Name: pluginres.PluginRegistryVolumeName,
+				VolumeSource: corev1.VolumeSource{
+					ConfigMap: &corev1.ConfigMapVolumeSource{
+						LocalObjectReference: corev1.LocalObjectReference{
+							Name: mmv2alpha1.RegistryConfigMapName(mattermost.Name),
+						},
+						Optional: &optional,
+					},
+				},
+			})
+		}
+		isRegistryMount := func(m corev1.VolumeMount) bool { return m.Name == pluginres.PluginRegistryVolumeName }
+		if !slices.ContainsFunc(volumeMounts, isRegistryMount) {
+			volumeMounts = append(volumeMounts, corev1.VolumeMount{
+				Name:      pluginres.PluginRegistryVolumeName,
+				MountPath: pluginres.MountPathPluginRegistry,
+				ReadOnly:  true,
+			})
+		}
+	}
 
 	// File Store
 	envVarFileStore := fileStore.EnvVars(mattermost)
@@ -355,6 +387,13 @@ func GenerateDeploymentV1Beta(mattermost *mmv1beta.Mattermost, db DatabaseConfig
 		envVarGeneral = append(envVarGeneral, corev1.EnvVar{
 			Name:  "MM_JOBSETTINGS_RUNJOBS",
 			Value: "false",
+		})
+	}
+
+	if mattermost.Name != "" {
+		envVarGeneral = append(envVarGeneral, corev1.EnvVar{
+			Name:  "MM_PLUGINSETTINGS_PLUGINV2REGISTRYPATH",
+			Value: pluginres.MountPathPluginRegistry + "/" + pluginres.RegistryYAMLKey,
 		})
 	}
 
@@ -443,9 +482,14 @@ func GenerateDeploymentV1Beta(mattermost *mmv1beta.Mattermost, db DatabaseConfig
 			Ports:                    containerPorts,
 			ReadinessProbe:           readiness,
 			LivenessProbe:            liveness,
-			VolumeMounts:             volumeMounts,
-			Resources:                mattermost.Spec.Scheduling.Resources,
-			SecurityContext:          containerSecurityContext,
+			Lifecycle: &corev1.Lifecycle{
+				PreStop: &corev1.LifecycleHandler{
+					Sleep: &corev1.SleepAction{Seconds: defaultCorePreStopSec},
+				},
+			},
+			VolumeMounts:    volumeMounts,
+			Resources:       mattermost.Spec.Scheduling.Resources,
+			SecurityContext: containerSecurityContext,
 		},
 	}
 
@@ -598,6 +642,11 @@ func mattermostRolePermissions() []rbacv1.PolicyRule {
 			APIGroups:     []string{"batch"},
 			Resources:     []string{"jobs"},
 			ResourceNames: []string{SetupJobName},
+		},
+		{
+			Verbs:     []string{"get", "list", "watch"},
+			APIGroups: []string{"discovery.k8s.io"},
+			Resources: []string{"endpointslices"},
 		},
 	}
 }

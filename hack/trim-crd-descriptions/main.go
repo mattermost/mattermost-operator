@@ -23,6 +23,7 @@ import (
 
 	mmv1alpha1 "github.com/mattermost/mattermost-operator/apis/mattermost/v1alpha1"
 	mmv1beta1 "github.com/mattermost/mattermost-operator/apis/mattermost/v1beta1"
+	mmv2alpha1 "github.com/mattermost/mattermost-operator/apis/mattermost/v2alpha1"
 )
 
 const operatorAPIsPkgPrefix = "github.com/mattermost/mattermost-operator/apis/"
@@ -32,7 +33,7 @@ func main() {
 	flag.Parse()
 
 	scheme := runtime.NewScheme()
-	for _, addToScheme := range []func(*runtime.Scheme) error{mmv1alpha1.AddToScheme, mmv1beta1.AddToScheme} {
+	for _, addToScheme := range []func(*runtime.Scheme) error{mmv1alpha1.AddToScheme, mmv1beta1.AddToScheme, mmv2alpha1.AddToScheme} {
 		if err := addToScheme(scheme); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)

@@ -6,7 +6,9 @@ require (
 	github.com/banzaicloud/k8s-objectmatcher v1.8.0
 	github.com/evanphx/json-patch/v5 v5.9.11
 	github.com/go-logr/logr v1.4.4
+	github.com/lib/pq v1.12.3
 	github.com/mattermost/blubr v0.1.0
+	github.com/mattermost/mattermost/server/public/pluginv2 v0.0.0-20261221215105-6df25dd09b03
 	github.com/mattn/goveralls v0.0.12
 	github.com/mikefarah/yq/v3 v3.0.0-20201202084205-8846255d1c37
 	github.com/minio/minio-operator v0.0.0-20200214142425-158e343f1f19
@@ -16,6 +18,7 @@ require (
 	github.com/stretchr/testify v1.12.1
 	github.com/vrischmann/envconfig v1.4.1
 	golang.org/x/net v0.65.0
+	gopkg.in/yaml.v3 v3.0.1
 	k8s.io/api v0.37.4
 	k8s.io/apimachinery v0.37.4
 	k8s.io/client-go v0.37.4
@@ -89,7 +92,6 @@ require (
 	gopkg.in/evanphx/json-patch.v4 v4.13.0 // indirect
 	gopkg.in/inf.v0 v0.9.1 // indirect
 	gopkg.in/op/go-logging.v1 v1.0.0-20160211212156-b2cb9fa56473 // indirect
-	gopkg.in/yaml.v3 v3.0.1 // indirect
 	k8s.io/apiextensions-apiserver v0.37.4 // indirect
 	k8s.io/gengo/v2 v2.0.0-20261201014101-14b0fe469b16 // indirect
 	k8s.io/klog/v2 v2.140.0 // indirect

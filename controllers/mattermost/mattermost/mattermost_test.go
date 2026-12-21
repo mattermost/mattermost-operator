@@ -194,6 +194,11 @@ func TestCheckMattermost(t *testing.T) {
 		assert.Equal(t, original.GetName(), found.GetName())
 		assert.Equal(t, original.GetNamespace(), found.GetNamespace())
 		assert.Equal(t, original.Rules, found.Rules)
+		assert.Contains(t, found.Rules, rbacv1.PolicyRule{
+			Verbs:     []string{"get", "list", "watch"},
+			APIGroups: []string{"discovery.k8s.io"},
+			Resources: []string{"endpointslices"},
+		})
 	})
 
 	t.Run("role binding", func(t *testing.T) {
@@ -1027,10 +1032,22 @@ func TestCheckMattermostExternalVolumeFileStore(t *testing.T) {
 		deployErr := reconciler.Client.Get(context.TODO(), types.NamespacedName{Name: mmName, Namespace: mmNamespace}, foundDeploy)
 		require.NoError(t, deployErr)
 		require.NotNil(t, foundDeploy)
-		require.Len(t, foundDeploy.Spec.Template.Spec.Volumes, 1)
+		require.Len(t, foundDeploy.Spec.Template.Spec.Volumes, 2)
 		require.Len(t, foundDeploy.Spec.Template.Spec.Containers, 1)
 
-		foundDeploymentPV := foundDeploy.Spec.Template.Spec.Volumes[0]
+		var foundDeploymentPV *corev1.Volume
+		var foundRegistryVol *corev1.Volume
+		for i := range foundDeploy.Spec.Template.Spec.Volumes {
+			v := &foundDeploy.Spec.Template.Spec.Volumes[i]
+			switch v.Name {
+			case mattermostApp.FileStoreDefaultVolumeName:
+				foundDeploymentPV = v
+			case "plugin-v2-registry":
+				foundRegistryVol = v
+			}
+		}
+		require.NotNil(t, foundRegistryVol)
+		require.NotNil(t, foundDeploymentPV)
 		assert.Equal(t, mattermostApp.FileStoreDefaultVolumeName, foundDeploymentPV.Name)
 		assert.Equal(t, mm.Spec.FileStore.ExternalVolume.VolumeClaimName, foundDeploymentPV.PersistentVolumeClaim.ClaimName)
 
