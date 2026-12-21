@@ -123,6 +123,9 @@ func TestRegistryYAMLMatchesCorePluginEntry(t *testing.T) {
 			Name:      "e2ev2",
 			Namespace: "mattermost",
 			Labels:    map[string]string{mmv2alpha1.LabelManagedBy: mmv2alpha1.ManagedByConsole},
+			Annotations: map[string]string{
+				AnnotationAPIScopes: "commands:write,posts:read",
+			},
 		},
 		Spec: mmv2alpha1.MattermostPluginSpec{
 			PluginID:           "com.mattermost.e2ev2",
@@ -148,6 +151,7 @@ func TestRegistryYAMLMatchesCorePluginEntry(t *testing.T) {
 	assert.Equal(t, 1, gotV1.ProtocolVersion)
 	assert.Equal(t, "mattermost", gotV1.Namespace)
 	assert.Equal(t, 8443, gotV1.Port)
+	assert.Equal(t, []string{gotV1.ServiceName}, gotV1.Endpoints)
 	assert.Equal(t, "1", gotV1.BridgeSchemaVersion)
 	assert.True(t, gotV1.ConsentApproved)
 	assert.True(t, gotV1.LegacySharedDBOptIn)
@@ -165,6 +169,8 @@ func TestRegistryYAMLMatchesCorePluginEntry(t *testing.T) {
 	assert.True(t, gotV2.Privileged)
 	assert.True(t, gotV2.PrivilegedApproved)
 	assert.Equal(t, "console", gotV2.ManagedBy)
+	assert.Equal(t, []string{gotV2.ServiceName}, gotV2.Endpoints)
+	assert.Equal(t, []string{"commands:write", "posts:read"}, gotV2.Scopes)
 }
 
 // TestDeploymentEnvMatchesSDKAndRunnerContract verifies rendered pod env vars use only the

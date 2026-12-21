@@ -4,8 +4,10 @@
 package plugin
 
 import (
+	"encoding/json"
 	"fmt"
 	"sort"
+	"strings"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -18,6 +20,9 @@ import (
 const (
 	// RegistryYAMLKey is the ConfigMap data key read by Core's PluginRegistry.
 	RegistryYAMLKey = "registry.yaml"
+	// AnnotationAPIScopes declares comma-separated (or JSON array) Core Gateway API scopes
+	// granted to a MattermostPlugin in registry.yaml.
+	AnnotationAPIScopes = "installation.mattermost.com/api-scopes"
 )
 
 // RegistryStaticFilter matches Core's snake_case StaticFilter schema in registry.yaml.
@@ -95,14 +100,20 @@ func BuildRegistryConfigMap(mm *mmv1beta.Mattermost, plugins []mmv2alpha1.Matter
 				}
 			}
 		}
+		serviceName := fmt.Sprintf("%s.%s.svc", mmv2alpha1.ResourceName(p.Spec.PluginID), p.Namespace)
+		var endpoints []string
+		if placement == mmv2alpha1.PluginPlacementRemote {
+			endpoints = []string{serviceName}
+		}
 		entries = append(entries, RegistryEntry{
 			PluginID:                           p.Spec.PluginID,
 			Placement:                          placement,
 			Runtime:                            runtime,
 			ProtocolVersion:                    protocolVersion,
 			Namespace:                          p.Namespace,
-			ServiceName:                        fmt.Sprintf("%s.%s.svc", mmv2alpha1.ResourceName(p.Spec.PluginID), p.Namespace),
+			ServiceName:                        serviceName,
 			Port:                               PortMTLS,
+			Endpoints:                          endpoints,
 			BridgeSchemaVersion:                p.Spec.BridgeSchemaVersion,
 			StaticFilters:                      staticFilters,
 			ConsentApproved:                    p.Status.State != mmv2alpha1.PluginStateApprovalRequired,
@@ -110,6 +121,7 @@ func BuildRegistryConfigMap(mm *mmv1beta.Mattermost, plugins []mmv2alpha1.Matter
 			Privileged:                         p.EffectiveDatabaseTier() == mmv2alpha1.DatabaseTierPrivileged,
 			PrivilegedApproved:                 p.Spec.PrivilegedApproved,
 			ManagedBy:                          managedBy,
+			Scopes:                             parseAPIScopes(p),
 			SkipDeactivateOnPlacementMigration: skipDeactivate,
 		})
 	}
@@ -140,4 +152,46 @@ func BuildRegistryConfigMap(mm *mmv1beta.Mattermost, plugins []mmv2alpha1.Matter
 			RegistryYAMLKey: string(raw),
 		},
 	}, nil
+}
+
+func parseAPIScopes(p *mmv2alpha1.MattermostPlugin) []string {
+	if p == nil || p.Annotations == nil {
+		return nil
+	}
+	raw := strings.TrimSpace(p.Annotations[AnnotationAPIScopes])
+	if raw == "" {
+		return nil
+	}
+
+	var candidates []string
+	if strings.HasPrefix(raw, "[") {
+		var parsed []string
+		if err := json.Unmarshal([]byte(raw), &parsed); err == nil {
+			candidates = parsed
+		}
+	}
+	if len(candidates) == 0 {
+		candidates = strings.FieldsFunc(raw, func(r rune) bool {
+			return r == ',' || r == '\n' || r == '\r' || r == ' ' || r == '\t'
+		})
+	}
+
+	seen := make(map[string]struct{}, len(candidates))
+	out := make([]string, 0, len(candidates))
+	for _, s := range candidates {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			continue
+		}
+		if _, dup := seen[s]; dup {
+			continue
+		}
+		seen[s] = struct{}{}
+		out = append(out, s)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	sort.Strings(out)
+	return out
 }

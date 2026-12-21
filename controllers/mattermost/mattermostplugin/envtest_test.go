@@ -109,7 +109,13 @@ func TestMattermostPluginEnvtestE2E(t *testing.T) {
 	require.NoError(t, k8sClient.Create(ctx, mm))
 
 	githubCR := &mmv2alpha1.MattermostPlugin{
-		ObjectMeta: metav1.ObjectMeta{Name: "github-pilot", Namespace: ns.Name},
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "github-pilot",
+			Namespace: ns.Name,
+			Annotations: map[string]string{
+				pluginres.AnnotationAPIScopes: "commands:write, posts:read",
+			},
+		},
 		Spec: mmv2alpha1.MattermostPluginSpec{
 			PluginID:         "github",
 			MattermostRef:    corev1.LocalObjectReference{Name: mm.Name},
@@ -160,8 +166,9 @@ func TestMattermostPluginEnvtestE2E(t *testing.T) {
 	require.NoError(t, k8sClient.Get(ctx, resKey, &np))
 	assert.Equal(t, []networkingv1.PolicyType{networkingv1.PolicyTypeIngress, networkingv1.PolicyTypeEgress}, np.Spec.PolicyTypes)
 
-	// Verify registry.yaml ConfigMap contains github with staticFilters.
+	// Verify registry.yaml ConfigMap contains github with staticFilters, endpoints, and scopes.
 	var regCM corev1.ConfigMap
+	expectedSvc := mmv2alpha1.ResourceName("github") + "." + ns.Name + ".svc"
 	require.Eventually(t, func() bool {
 		if err := k8sClient.Get(ctx, types.NamespacedName{Name: mmv2alpha1.RegistryConfigMapName(mm.Name), Namespace: ns.Name}, &regCM); err != nil {
 			return false
@@ -170,7 +177,13 @@ func TestMattermostPluginEnvtestE2E(t *testing.T) {
 		if err := yaml.Unmarshal([]byte(regCM.Data[pluginres.RegistryYAMLKey]), &doc); err != nil {
 			return false
 		}
-		return len(doc.Plugins) == 1 && doc.Plugins[0].PluginID == "github"
+		return len(doc.Plugins) == 1 &&
+			doc.Plugins[0].PluginID == "github" &&
+			len(doc.Plugins[0].Endpoints) == 1 &&
+			doc.Plugins[0].Endpoints[0] == expectedSvc &&
+			len(doc.Plugins[0].Scopes) == 2 &&
+			doc.Plugins[0].Scopes[0] == "commands:write" &&
+			doc.Plugins[0].Scopes[1] == "posts:read"
 	}, 10*time.Second, 100*time.Millisecond)
 
 	// 3. Scale replicas 1 -> 2 creates PDB; 2 -> 1 deletes PDB.

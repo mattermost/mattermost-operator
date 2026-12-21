@@ -208,8 +208,51 @@ func TestBuildRegistryConfigMap(t *testing.T) {
 	assert.Contains(t, cm.Data[RegistryYAMLKey], "message_contains:")
 	assert.Equal(t, "github", doc.Plugins[0].PluginID)
 	assert.Equal(t, "mattermost", doc.Plugins[0].Namespace)
+	assert.Equal(t, []string{doc.Plugins[0].ServiceName}, doc.Plugins[0].Endpoints)
 	assert.Equal(t, []string{"github.com/"}, doc.Plugins[0].StaticFilters["MessageWillBePosted"].MessageContains)
 	assert.Equal(t, "jira", doc.Plugins[1].PluginID)
+	assert.Equal(t, []string{doc.Plugins[1].ServiceName}, doc.Plugins[1].Endpoints)
+}
+
+func TestBuildRegistryConfigMapEndpointsAndScopes(t *testing.T) {
+	mm := &mmv1beta.Mattermost{
+		ObjectMeta: metav1.ObjectMeta{Name: "mm-prod", Namespace: "mattermost"},
+	}
+
+	remoteComma := *samplePlugin("com.example.mode2")
+	remoteComma.Annotations = map[string]string{
+		AnnotationAPIScopes: " posts:write , commands:write, posts:write , config:own ",
+	}
+
+	remoteJSON := *samplePlugin("com.example.mode4")
+	remoteJSON.Spec.Runtime = mmv2alpha1.PluginRuntimeNative
+	remoteJSON.Annotations = map[string]string{
+		AnnotationAPIScopes: `["kv:own", "commands:write", "kv:own"]`,
+	}
+
+	inProc := *samplePlugin("com.example.local")
+	inProc.Spec.Placement = mmv2alpha1.PluginPlacementInProcess
+
+	cm, err := BuildRegistryConfigMap(mm, []mmv2alpha1.MattermostPlugin{remoteJSON, inProc, remoteComma})
+	require.NoError(t, err)
+
+	var doc RegistryDocument
+	require.NoError(t, yaml.Unmarshal([]byte(cm.Data[RegistryYAMLKey]), &doc))
+	require.Len(t, doc.Plugins, 3)
+
+	// Sorted deterministically: local, mode2, mode4.
+	assert.Equal(t, "com.example.local", doc.Plugins[0].PluginID)
+	assert.Equal(t, mmv2alpha1.PluginPlacementInProcess, doc.Plugins[0].Placement)
+	assert.Empty(t, doc.Plugins[0].Endpoints, "inProcess plugin must not populate remote endpoints")
+	assert.Empty(t, doc.Plugins[0].Scopes)
+
+	assert.Equal(t, "com.example.mode2", doc.Plugins[1].PluginID)
+	assert.Equal(t, []string{doc.Plugins[1].ServiceName}, doc.Plugins[1].Endpoints)
+	assert.Equal(t, []string{"commands:write", "config:own", "posts:write"}, doc.Plugins[1].Scopes)
+
+	assert.Equal(t, "com.example.mode4", doc.Plugins[2].PluginID)
+	assert.Equal(t, []string{doc.Plugins[2].ServiceName}, doc.Plugins[2].Endpoints)
+	assert.Equal(t, []string{"commands:write", "kv:own"}, doc.Plugins[2].Scopes)
 }
 
 func TestBuildProvisionerJob(t *testing.T) {
