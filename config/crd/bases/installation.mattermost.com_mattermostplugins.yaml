@@ -1502,12 +1502,11 @@ spec:
                 type: object
               runtime:
                 default: runner
-                description: Runtime selects "runner" (Mode 2 v1 bridge) or "v2" (Mode
-                  4 standalone pod).
+                description: Runtime selects "runner" (Mode 2 v1 bridge) or "native"
+                  (Mode 4 standalone pod).
                 enum:
                 - runner
-                - v1-runner
-                - v2
+                - native
                 type: string
               secretRefs:
                 description: SecretRefs mounts external Secrets at /var/run/secrets/mattermost/plugin-secrets

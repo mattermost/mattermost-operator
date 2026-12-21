@@ -137,7 +137,9 @@ func TestReconcileMode2PilotFullLifecycle(t *testing.T) {
 	require.NoError(t, yaml.Unmarshal([]byte(regCM.Data[pluginres.RegistryYAMLKey]), &doc))
 	require.Len(t, doc.Plugins, 1)
 	assert.Equal(t, "github", doc.Plugins[0].PluginID)
-	assert.Equal(t, mmv2alpha1.PluginSAN("github", "mattermost"), doc.Plugins[0].SAN)
+	assert.Equal(t, "mattermost", doc.Plugins[0].Namespace)
+	assert.Equal(t, mmv2alpha1.PluginSAN("github", "mattermost"), doc.Plugins[0].ServiceName)
+	assert.Equal(t, 1, doc.Plugins[0].ProtocolVersion)
 
 	// 7. Mark Deployment ready -> Plugin status transitions to Ready.
 	dep := &appsv1.Deployment{}
@@ -290,7 +292,7 @@ func TestMode4ProvisionerJobReconcile(t *testing.T) {
 		Spec: mmv2alpha1.MattermostPluginSpec{
 			PluginID:          "com.mattermost.weave",
 			MattermostRef:     corev1.LocalObjectReference{Name: "mm-prod"},
-			Runtime:           mmv2alpha1.PluginRuntimeV2,
+			Runtime:           mmv2alpha1.PluginRuntimeNative,
 			Image:             "mattermost/plugin-weave@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
 			PermissionsSHA256: "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
 			Replicas:          int32Ptr(1),
@@ -339,7 +341,7 @@ func TestGitOpsApprovalGateDigestPinAndSharedRoleSecretMirror(t *testing.T) {
 		Spec: mmv2alpha1.MattermostPluginSpec{
 			PluginID:      "com.mattermost.boardsv2",
 			MattermostRef: corev1.LocalObjectReference{Name: "mm-prod"},
-			Runtime:       mmv2alpha1.PluginRuntimeV2,
+			Runtime:       mmv2alpha1.PluginRuntimeNative,
 			Image:         "mattermost/plugin-boards:v2-unpinned",
 			Replicas:      int32Ptr(1),
 			Database: mmv2alpha1.PluginDatabaseSpec{
@@ -399,7 +401,7 @@ func TestPairedRoleRotationControllerLifecycle(t *testing.T) {
 		Spec: mmv2alpha1.MattermostPluginSpec{
 			PluginID:          "com.mattermost.weave",
 			MattermostRef:     corev1.LocalObjectReference{Name: "mm-prod"},
-			Runtime:           mmv2alpha1.PluginRuntimeV2,
+			Runtime:           mmv2alpha1.PluginRuntimeNative,
 			Image:             "mattermost/plugin-weave@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
 			PermissionsSHA256: "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
 			Replicas:          int32Ptr(1),
@@ -484,7 +486,7 @@ func TestLiveCutoverAndRollbackUpdatesRegistryAtomically(t *testing.T) {
 			PluginID:          "com.mattermost.boardsv2",
 			MattermostRef:     corev1.LocalObjectReference{Name: "mm-prod"},
 			Placement:         mmv2alpha1.PluginPlacementRemote,
-			Runtime:           mmv2alpha1.PluginRuntimeV2,
+			Runtime:           mmv2alpha1.PluginRuntimeNative,
 			Image:             "mattermost/plugin-boards@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
 			PermissionsSHA256: "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
 			Replicas:          int32Ptr(2),

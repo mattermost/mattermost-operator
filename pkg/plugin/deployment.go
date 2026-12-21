@@ -75,15 +75,17 @@ func BuildPluginDeploymentWithImages(p *mmv2alpha1.MattermostPlugin, tlsSecretNa
 	if p.Spec.NetworkPolicy.Egress != nil && p.Spec.NetworkPolicy.Egress.CoreGatewayPort > 0 {
 		gatewayPort = p.Spec.NetworkPolicy.Egress.CoreGatewayPort
 	}
-	gatewayURL := fmt.Sprintf("https://%s:%d", mmv2alpha1.CoreGatewayHost(p.Namespace), gatewayPort)
+	gatewayHost := mmv2alpha1.CoreGatewayHost(p.Namespace)
+	gatewayURL := fmt.Sprintf("https://%s:%d", gatewayHost, gatewayPort)
 
 	env := []corev1.EnvVar{
-		{Name: EnvPluginMode, Value: "mtls"},
+		{Name: EnvPluginMode, Value: PluginModeMTLS},
 		{Name: EnvPluginID, Value: p.Spec.PluginID},
 		{Name: EnvPluginRuntime, Value: string(p.EffectiveRuntime())},
 		{Name: EnvPluginListenAddr, Value: fmt.Sprintf(":%d", PortMTLS)},
-		{Name: EnvPluginMetricsAddr, Value: fmt.Sprintf(":%d", PortMetrics)},
+		{Name: EnvPluginProbeAddr, Value: fmt.Sprintf(":%d", PortMetrics)},
 		{Name: EnvPluginGatewayURL, Value: gatewayURL},
+		{Name: EnvCoreGatewaySAN, Value: gatewayHost},
 		{Name: EnvPluginTLSDir, Value: MountPathTLS},
 		{Name: EnvPluginPoolDivisor, Value: strconv.FormatInt(int64(p.EffectiveMaxReplicas()), 10)},
 	}
@@ -122,8 +124,13 @@ func BuildPluginDeploymentWithImages(p *mmv2alpha1.MattermostPlugin, tlsSecretNa
 		},
 	}
 
-	// Mode 2 plugin-runner needs a bounded writable emptyDir for API.GetBundlePath() unpack.
-	if p.EffectiveRuntime() == mmv2alpha1.PluginRuntimeRunner {
+	// System Console .tar.gz bundle source: attach plugin-v2-loader initContainer + /run/plugin-bundle emptyDir.
+	var initContainers []corev1.Container
+	containerImage := p.Spec.Image
+	isRunner := p.EffectiveRuntime() == mmv2alpha1.PluginRuntimeRunner
+
+	// Mode 2 plugin-runner without spec.bundle needs a bounded writable emptyDir for API.GetBundlePath() unpack.
+	if isRunner && p.Spec.Bundle == nil {
 		bundleSizeLimit := resource.MustParse("256Mi")
 		volumes = append(volumes, corev1.Volume{
 			Name: "bundle",
@@ -137,13 +144,16 @@ func BuildPluginDeploymentWithImages(p *mmv2alpha1.MattermostPlugin, tlsSecretNa
 			Name:      "bundle",
 			MountPath: MountPathBundle,
 		})
-		env = append(env, corev1.EnvVar{Name: EnvPluginBundleUnpack, Value: MountPathBundle})
+		env = append(env, corev1.EnvVar{Name: EnvPluginBundleDir, Value: MountPathBundle})
+		if containerImage == "" {
+			if defaultRunnerImage != "" {
+				containerImage = defaultRunnerImage
+			} else {
+				containerImage = mmv2alpha1.DefaultRunnerImage
+			}
+		}
 	}
 
-	// System Console .tar.gz bundle source: attach plugin-v2-loader initContainer + /run/plugin-bundle emptyDir.
-	var initContainers []corev1.Container
-	containerImage := p.Spec.Image
-	isV1Runner := p.EffectiveRuntime() == mmv2alpha1.PluginRuntimeV1Runner
 	if p.Spec.Bundle != nil {
 		loaderImage := p.Spec.Bundle.LoaderImage
 		if loaderImage == "" {
@@ -153,7 +163,7 @@ func BuildPluginDeploymentWithImages(p *mmv2alpha1.MattermostPlugin, tlsSecretNa
 			loaderImage = mmv2alpha1.DefaultLoaderImage
 		}
 		if containerImage == "" {
-			if isV1Runner {
+			if isRunner {
 				runnerImage := p.Spec.Bundle.RunnerImage
 				if runnerImage == "" {
 					runnerImage = defaultRunnerImage
@@ -181,10 +191,8 @@ func BuildPluginDeploymentWithImages(p *mmv2alpha1.MattermostPlugin, tlsSecretNa
 			MountPath: MountPathPluginBundle,
 			ReadOnly:  true,
 		})
-		if p.EffectiveRuntime() != mmv2alpha1.PluginRuntimeRunner {
-			env = append(env, corev1.EnvVar{Name: EnvPluginBundleUnpack, Value: MountPathPluginBundle})
-		}
-		if isV1Runner {
+		env = append(env, corev1.EnvVar{Name: EnvPluginBundleDir, Value: MountPathPluginBundle})
+		if isRunner {
 			env = append(env,
 				corev1.EnvVar{Name: EnvLoaderBundleDir, Value: MountPathPluginBundle},
 				corev1.EnvVar{Name: EnvPluginV1Supervise, Value: "true"},
@@ -222,15 +230,6 @@ func BuildPluginDeploymentWithImages(p *mmv2alpha1.MattermostPlugin, tlsSecretNa
 				},
 			},
 		})
-	} else if isV1Runner {
-		if containerImage == "" {
-			if defaultRunnerImage != "" {
-				containerImage = defaultRunnerImage
-			} else {
-				containerImage = mmv2alpha1.DefaultRunnerImage
-			}
-		}
-		env = append(env, corev1.EnvVar{Name: EnvPluginV1Supervise, Value: "true"})
 	}
 
 	// Only attach DB DSN env var and mount when the plugin actually requires database access.
@@ -244,7 +243,11 @@ func BuildPluginDeploymentWithImages(p *mmv2alpha1.MattermostPlugin, tlsSecretNa
 		env = append(env,
 			corev1.EnvVar{Name: EnvPluginDBDSNFile, Value: PrimaryDSNFile},
 			corev1.EnvVar{Name: EnvPluginDBPoolerMode, Value: string(poolerMode)},
+			corev1.EnvVar{Name: EnvPluginDBTier, Value: string(p.EffectiveDatabaseTier())},
 		)
+		if isRunner && p.Spec.Database.LegacySharedOptIn {
+			env = append(env, corev1.EnvVar{Name: EnvPluginLegacySharedDBOptIn, Value: "true"})
+		}
 		if p.Spec.Database.ReplicaDsnEnabled {
 			env = append(env, corev1.EnvVar{Name: EnvPluginDBReplicaDSNFile, Value: ReplicaDSNFile})
 		}
@@ -353,19 +356,25 @@ func BuildPluginDeploymentWithImages(p *mmv2alpha1.MattermostPlugin, tlsSecretNa
 		}
 	}
 
-	// Append user-specified extra env vars, filtering out reserved MM_PLUGIN_* keys.
+	// Append user-specified extra env vars, filtering out reserved MM_PLUGIN_* / MM_CORE_* keys.
 	reserved := map[string]struct{}{
-		EnvPluginMode:             {},
-		EnvPluginListenAddr:       {},
-		EnvPluginMetricsAddr:      {},
-		EnvPluginGatewayURL:       {},
-		EnvPluginTLSDir:           {},
-		EnvPluginDBDSNFile:        {},
-		EnvPluginDBReplicaDSNFile: {},
-		EnvPluginDBSessionDSNFile: {},
-		EnvPluginSecretsDir:       {},
-		EnvPluginPoolDivisor:      {},
-		EnvPluginDBPoolerMode:     {},
+		EnvPluginMode:                {},
+		EnvPluginID:                  {},
+		EnvPluginRuntime:             {},
+		EnvPluginListenAddr:          {},
+		EnvPluginProbeAddr:           {},
+		EnvPluginGatewayURL:          {},
+		EnvCoreGatewaySAN:            {},
+		EnvPluginTLSDir:              {},
+		EnvPluginDBDSNFile:           {},
+		EnvPluginDBReplicaDSNFile:    {},
+		EnvPluginDBSessionDSNFile:    {},
+		EnvPluginDBTier:              {},
+		EnvPluginLegacySharedDBOptIn: {},
+		EnvPluginSecretsDir:          {},
+		EnvPluginPoolDivisor:         {},
+		EnvPluginDBPoolerMode:        {},
+		EnvPluginBundleDir:           {},
 	}
 	for _, e := range p.Spec.Env {
 		if _, isReserved := reserved[e.Name]; !isReserved {

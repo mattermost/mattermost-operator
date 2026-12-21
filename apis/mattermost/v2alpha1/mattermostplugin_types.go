@@ -19,17 +19,15 @@ const (
 	PluginPlacementRemote    PluginPlacement = "remote"
 )
 
-// PluginRuntime selects the remote pod runtime mode.
-// +kubebuilder:validation:Enum=runner;v1-runner;v2
+// PluginRuntime selects the remote pod runtime mode, matching Core's registry.Runtime* constants.
+// +kubebuilder:validation:Enum=runner;native
 type PluginRuntime string
 
 const (
-	// PluginRuntimeRunner runs an unmodified v1 plugin inside the Mode 2 plugin-runner bridge.
+	// PluginRuntimeRunner runs an unmodified v1 plugin inside the plugin-runner bridge (Mode 2 / bundle-loaded v1).
 	PluginRuntimeRunner PluginRuntime = "runner"
-	// PluginRuntimeV1Runner runs an unmodified v1 plugin .tar.gz bundle inside plugin-runner in Mode 4.
-	PluginRuntimeV1Runner PluginRuntime = "v1-runner"
-	// PluginRuntimeV2 runs a standalone Plugin v2 binary directly (Mode 4).
-	PluginRuntimeV2 PluginRuntime = "v2"
+	// PluginRuntimeNative runs a standalone Plugin v2 binary directly (Mode 4).
+	PluginRuntimeNative PluginRuntime = "native"
 )
 
 // PluginConfigSource declares the authoritative owner of plugin settings.

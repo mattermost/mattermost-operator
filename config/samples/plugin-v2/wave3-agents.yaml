@@ -7,7 +7,7 @@ spec:
   mattermostRef:
     name: mm-example
   placement: remote
-  runtime: v2
+  runtime: native
   image: mattermost/plugin-agents@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
   permissionsSha256: "4444444444444444444444444444444444444444444444444444444444444444"
   replicas: 2

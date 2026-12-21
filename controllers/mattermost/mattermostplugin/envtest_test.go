@@ -220,7 +220,7 @@ func TestMattermostPluginEnvtestE2E(t *testing.T) {
 			PluginID:      "com.mattermost.weave",
 			MattermostRef: corev1.LocalObjectReference{Name: mm.Name},
 			Placement:     mmv2alpha1.PluginPlacementRemote,
-			Runtime:       mmv2alpha1.PluginRuntimeV2,
+			Runtime:       mmv2alpha1.PluginRuntimeNative,
 			Image:         validDigest,
 			Replicas:      int32Ptr(2),
 			Autoscaling: &mmv2alpha1.PluginAutoscalingSpec{
@@ -336,9 +336,12 @@ func TestMattermostPluginEnvtestE2E(t *testing.T) {
 			return
 		}
 		_ = json.NewEncoder(w).Encode(DesiredPluginsResponse{
+			Revision: 1,
 			Plugins: []DesiredPlugin{
 				{
 					PluginID:     "com.mattermost.console-demo",
+					Enabled:      true,
+					Source:       SourceBundle,
 					BundleURL:    bundleURL,
 					BundleSHA256: bundleSHA,
 					Replicas:     1,
@@ -391,7 +394,7 @@ func TestMattermostPluginEnvtestE2E(t *testing.T) {
 			PluginID:      "com.mattermost.priv-e2e",
 			MattermostRef: corev1.LocalObjectReference{Name: mm.Name},
 			Placement:     mmv2alpha1.PluginPlacementRemote,
-			Runtime:       mmv2alpha1.PluginRuntimeV2,
+			Runtime:       mmv2alpha1.PluginRuntimeNative,
 			ConfigSource:  mmv2alpha1.PluginConfigSourceConsole,
 			Bundle: &mmv2alpha1.PluginBundleSource{
 				BundleURL:    "https://mm-core-gateway.plugin-e2e.svc:8444/v2/operator/bundles/priv-e2e",
@@ -436,7 +439,7 @@ func TestMattermostPluginEnvtestE2E(t *testing.T) {
 			PluginID:      "com.mattermost.v1-bundle",
 			MattermostRef: corev1.LocalObjectReference{Name: mm.Name},
 			Placement:     mmv2alpha1.PluginPlacementRemote,
-			Runtime:       mmv2alpha1.PluginRuntimeV1Runner,
+			Runtime:       mmv2alpha1.PluginRuntimeRunner,
 			ConfigSource:  mmv2alpha1.PluginConfigSourceConsole,
 			Bundle: &mmv2alpha1.PluginBundleSource{
 				BundleURL:    v1BundleURL,

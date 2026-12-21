@@ -39,8 +39,6 @@ import (
 	plugintls "github.com/mattermost/mattermost-operator/pkg/plugin/tls"
 )
 
-func boolPtr(v bool) *bool { return &v }
-
 // newMockMTLSCoreServer starts an httptest TLS server requiring a valid client cert
 // signed by caBundle, matching Core's :8444 mTLS endpoint.
 func newMockMTLSCoreServer(t *testing.T, caBundle *plugintls.CABundle, handler http.Handler) *httptest.Server {
@@ -117,9 +115,13 @@ func TestDesiredStateSyncerCreateUpdateDeleteOverMTLS(t *testing.T) {
 	shaV2 := strings.Repeat("b", 64)
 	var desired atomic.Value
 	desired.Store(DesiredPluginsResponse{
+		Revision: 1,
 		Plugins: []DesiredPlugin{
 			{
 				PluginID:     "com.mattermost.demo",
+				Version:      "1.0.0",
+				Enabled:      true,
+				Source:       SourceBundle,
 				BundleURL:    "https://mm-core-gateway.mattermost.svc:8444/v2/operator/bundles/demo-v1.tar.gz",
 				BundleSHA256: shaV1,
 				Replicas:     2,
@@ -153,16 +155,20 @@ func TestDesiredStateSyncerCreateUpdateDeleteOverMTLS(t *testing.T) {
 	require.NoError(t, k8sClient.Get(ctx, crKey, cr))
 	assert.Equal(t, mmv2alpha1.ManagedByConsole, cr.Labels[mmv2alpha1.LabelManagedBy])
 	assert.Equal(t, mmv2alpha1.PluginConfigSourceConsole, cr.Spec.ConfigSource)
-	assert.Equal(t, mmv2alpha1.PluginRuntimeV2, cr.Spec.Runtime)
+	assert.Equal(t, mmv2alpha1.PluginRuntimeNative, cr.Spec.Runtime)
 	require.NotNil(t, cr.Spec.Bundle)
 	assert.Equal(t, shaV1, cr.Spec.Bundle.BundleSHA256)
 	assert.Equal(t, int32(2), *cr.Spec.Replicas)
 
 	// 2. Update console-managed CR when Core updates bundle digest & replicas.
 	desired.Store(DesiredPluginsResponse{
+		Revision: 2,
 		Plugins: []DesiredPlugin{
 			{
 				PluginID:     "com.mattermost.demo",
+				Version:      "2.0.0",
+				Enabled:      true,
+				Source:       SourceBundle,
 				BundleURL:    "https://mm-core-gateway.mattermost.svc:8444/v2/operator/bundles/demo-v2.tar.gz",
 				BundleSHA256: shaV2,
 				LoaderImage:  "ghcr.io/mattermost/plugin-v2-loader:v2.1.0",
@@ -178,10 +184,11 @@ func TestDesiredStateSyncerCreateUpdateDeleteOverMTLS(t *testing.T) {
 
 	// 3. Delete console-managed CR when Core disables or removes it.
 	desired.Store(DesiredPluginsResponse{
+		Revision: 3,
 		Plugins: []DesiredPlugin{
 			{
 				PluginID: "com.mattermost.demo",
-				Enabled:  boolPtr(false),
+				Enabled:  false,
 			},
 		},
 	})
@@ -202,6 +209,7 @@ func TestDesiredStateSyncerAllowConsoleInstallsFalse(t *testing.T) {
 			Plugins: []DesiredPlugin{
 				{
 					PluginID:     "com.mattermost.demo",
+					Enabled:      true,
 					BundleURL:    "https://mm-core-gateway.mattermost.svc:8444/v2/operator/bundles/demo.tar.gz",
 					BundleSHA256: strings.Repeat("a", 64),
 				},
@@ -239,7 +247,7 @@ func TestDesiredStateSyncerGitOpsPrecedence(t *testing.T) {
 		Spec: mmv2alpha1.MattermostPluginSpec{
 			PluginID:      "com.mattermost.weave",
 			MattermostRef: corev1.LocalObjectReference{Name: mm.Name},
-			Runtime:       mmv2alpha1.PluginRuntimeV2,
+			Runtime:       mmv2alpha1.PluginRuntimeNative,
 			Image:         "ghcr.io/mattermost/weave@sha256:" + strings.Repeat("1", 64),
 			Replicas:      int32Ptr(4),
 		},
@@ -268,6 +276,7 @@ func TestDesiredStateSyncerGitOpsPrecedence(t *testing.T) {
 			Plugins: []DesiredPlugin{
 				{
 					PluginID:     "com.mattermost.weave",
+					Enabled:      true,
 					BundleURL:    "https://mm-core-gateway.mattermost.svc:8444/v2/operator/bundles/weave-console.tar.gz",
 					BundleSHA256: strings.Repeat("f", 64),
 					Replicas:     1,
@@ -315,7 +324,7 @@ func TestDesiredStateSyncerFailureSafetyNoOp(t *testing.T) {
 		Spec: mmv2alpha1.MattermostPluginSpec{
 			PluginID:      "com.mattermost.keepme",
 			MattermostRef: corev1.LocalObjectReference{Name: mm.Name},
-			Runtime:       mmv2alpha1.PluginRuntimeV2,
+			Runtime:       mmv2alpha1.PluginRuntimeNative,
 			Bundle: &mmv2alpha1.PluginBundleSource{
 				BundleURL:    "https://mm-core-gateway.mattermost.svc:8444/v2/operator/bundles/keepme.tar.gz",
 				BundleSHA256: strings.Repeat("c", 64),
@@ -369,6 +378,8 @@ func TestDesiredStateSyncerPolicyCaps(t *testing.T) {
 				{
 					// Allowed registry, but replicas/maxReplicas exceed MaxReplicasCap (3).
 					PluginID:    "com.mattermost.allowed",
+					Enabled:     true,
+					Source:      SourceOCI,
 					Image:       "ghcr.io/mattermost/plugin-allowed@sha256:" + validDigest,
 					Replicas:    10,
 					MaxReplicas: 25,
@@ -376,12 +387,16 @@ func TestDesiredStateSyncerPolicyCaps(t *testing.T) {
 				{
 					// Disallowed registry: must be rejected without blocking valid plugins.
 					PluginID: "com.evil.untrusted",
+					Enabled:  true,
+					Source:   SourceOCI,
 					Image:    "evil.example.com/untrusted/plugin@sha256:" + validDigest,
 					Replicas: 1,
 				},
 				{
 					// Bundle plugin with disallowed LoaderImage override: must be rejected.
 					PluginID:     "com.mattermost.badloader",
+					Enabled:      true,
+					Source:       SourceBundle,
 					BundleURL:    "https://mm-core-gateway.mattermost.svc:8444/v2/operator/bundles/bad.tar.gz",
 					BundleSHA256: validDigest,
 					LoaderImage:  "evil.example.com/bad-loader:v1",
@@ -440,6 +455,8 @@ func TestPrivilegedDBTierApprovalEnforcement(t *testing.T) {
 			Plugins: []DesiredPlugin{
 				{
 					PluginID:           "com.mattermost.priv",
+					Enabled:            true,
+					Source:             SourceBundle,
 					BundleURL:          "https://mm-core-gateway.mattermost.svc:8444/v2/operator/bundles/priv.tar.gz",
 					BundleSHA256:       sha,
 					DatabaseTier:       mmv2alpha1.DatabaseTierPrivileged,
@@ -516,6 +533,8 @@ func TestDesiredStateSyncerV1AndV2RuntimeRouting(t *testing.T) {
 			Plugins: []DesiredPlugin{
 				{
 					PluginID:        "com.mattermost.unmodified-v1",
+					Enabled:         true,
+					Source:          SourceBundle,
 					ProtocolVersion: 1,
 					BundleURL:       "https://mm-core-gateway.mattermost.svc:8444/v2/operator/bundles/v1.tar.gz",
 					BundleSHA256:    sha,
@@ -523,6 +542,8 @@ func TestDesiredStateSyncerV1AndV2RuntimeRouting(t *testing.T) {
 				},
 				{
 					PluginID:        "com.mattermost.native-v2",
+					Enabled:         true,
+					Source:          SourceBundle,
 					ProtocolVersion: 2,
 					BundleURL:       "https://mm-core-gateway.mattermost.svc:8444/v2/operator/bundles/v2.tar.gz",
 					BundleSHA256:    sha,
@@ -551,7 +572,7 @@ func TestDesiredStateSyncerV1AndV2RuntimeRouting(t *testing.T) {
 	v1Key := types.NamespacedName{Name: mmv2alpha1.ResourceName("com.mattermost.unmodified-v1"), Namespace: mm.Namespace}
 	v1CR := &mmv2alpha1.MattermostPlugin{}
 	require.NoError(t, k8sClient.Get(ctx, v1Key, v1CR))
-	assert.Equal(t, mmv2alpha1.PluginRuntimeV1Runner, v1CR.Spec.Runtime)
+	assert.Equal(t, mmv2alpha1.PluginRuntimeRunner, v1CR.Spec.Runtime)
 
 	_, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: v1Key})
 	require.NoError(t, err)
@@ -569,7 +590,7 @@ func TestDesiredStateSyncerV1AndV2RuntimeRouting(t *testing.T) {
 	v2Key := types.NamespacedName{Name: mmv2alpha1.ResourceName("com.mattermost.native-v2"), Namespace: mm.Namespace}
 	v2CR := &mmv2alpha1.MattermostPlugin{}
 	require.NoError(t, k8sClient.Get(ctx, v2Key, v2CR))
-	assert.Equal(t, mmv2alpha1.PluginRuntimeV2, v2CR.Spec.Runtime)
+	assert.Equal(t, mmv2alpha1.PluginRuntimeNative, v2CR.Spec.Runtime)
 
 	_, err = reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: v2Key})
 	require.NoError(t, err)

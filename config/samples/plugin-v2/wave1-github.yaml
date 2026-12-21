@@ -7,7 +7,7 @@ spec:
   mattermostRef:
     name: mm-example
   placement: remote
-  runtime: v2
+  runtime: native
   image: mattermost/plugin-github@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
   permissionsSha256: "1111111111111111111111111111111111111111111111111111111111111111"
   replicas: 2

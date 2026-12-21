@@ -16,7 +16,7 @@ func TestValidateDigestPinned(t *testing.T) {
 	validDigest := "mattermost/plugin-weave@sha256:" + strings.Repeat("a", 64)
 
 	p := samplePlugin("com.mattermost.weave")
-	p.Spec.Runtime = mmv2alpha1.PluginRuntimeV2
+	p.Spec.Runtime = mmv2alpha1.PluginRuntimeNative
 	p.Spec.Image = "mattermost/plugin-weave:v2.0.0"
 	assert.Error(t, ValidateDigestPinned(p))
 
@@ -33,7 +33,7 @@ func TestValidateDigestPinned(t *testing.T) {
 	assert.NoError(t, ValidateDigestPinned(p))
 
 	// Neither image nor bundle must be rejected.
-	p.Spec.Runtime = mmv2alpha1.PluginRuntimeV2
+	p.Spec.Runtime = mmv2alpha1.PluginRuntimeNative
 	p.Spec.Image = ""
 	p.Spec.Bundle = nil
 	assert.Error(t, ValidateDigestPinned(p))
@@ -62,7 +62,7 @@ func TestValidateConsent(t *testing.T) {
 	assert.Empty(t, ValidateConsent(p))
 
 	// Mode 4 GitOps requires permissionsSha256.
-	p.Spec.Runtime = mmv2alpha1.PluginRuntimeV2
+	p.Spec.Runtime = mmv2alpha1.PluginRuntimeNative
 	assert.Contains(t, ValidateConsent(p), "permissionsSha256")
 
 	p.Spec.PermissionsSHA256 = "not-a-hash"

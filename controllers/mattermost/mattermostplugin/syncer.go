@@ -31,34 +31,53 @@ import (
 const (
 	// DesiredPluginsPath is Core's mTLS endpoint returning System Console desired plugin state.
 	DesiredPluginsPath = "/v2/operator/desired-plugins"
+	// OperatorBundlesPathPrefix is Core's mTLS endpoint prefix serving plugin .tar.gz bundles.
+	OperatorBundlesPathPrefix = "/v2/operator/bundles/"
 
 	maxDesiredStateResponseBytes = 10 << 20 // 10 MiB safety cap
 )
 
-// DesiredPluginsResponse is the JSON payload returned by Core's GET /v2/operator/desired-plugins endpoint.
+// BundleSource matches Core gateway.BundleSource ("bundle" or "oci").
+type BundleSource string
+
+const (
+	SourceBundle BundleSource = "bundle"
+	SourceOCI    BundleSource = "oci"
+)
+
+// DesiredPluginsResponse matches Core's gateway.DesiredPluginsResponse JSON payload
+// returned by GET /v2/operator/desired-plugins.
 type DesiredPluginsResponse struct {
-	Plugins []DesiredPlugin `json:"plugins"`
+	Revision int64           `json:"revision"`
+	Plugins  []DesiredPlugin `json:"plugins"`
 }
 
-// DesiredPlugin describes a single plugin desired by Mattermost System Console.
+// DesiredPlugin matches Core's gateway.DesiredPlugin JSON contract, plus optional
+// extended fields for forward compatibility when Core adds per-plugin runtime metadata.
 type DesiredPlugin struct {
-	PluginID                 string                        `json:"plugin_id"`
+	PluginID          string       `json:"plugin_id"`
+	Version           string       `json:"version,omitempty"`
+	Enabled           bool         `json:"enabled"`
+	Source            BundleSource `json:"source,omitempty"`
+	BundleSHA256      string       `json:"bundle_sha256,omitempty"`
+	BundleURL         string       `json:"bundle_url,omitempty"`
+	Image             string       `json:"image,omitempty"`
+	PermissionsSHA256 string       `json:"permissions_sha256,omitempty"`
+	ConsentApproved   bool         `json:"consent_approved,omitempty"`
+	Revision          int64        `json:"revision,omitempty"`
+
+	// Optional extended fields (not yet emitted by Core gateway.DesiredPlugin).
 	ProtocolVersion          int                           `json:"protocol_version,omitempty"`
 	Runtime                  mmv2alpha1.PluginRuntime      `json:"runtime,omitempty"`
 	Placement                mmv2alpha1.PluginPlacement    `json:"placement,omitempty"`
-	Image                    string                        `json:"image,omitempty"`
 	AllowUnpinnedImage       bool                          `json:"allow_unpinned_image,omitempty"`
-	BundleURL                string                        `json:"bundle_url,omitempty"`
-	BundleSHA256             string                        `json:"bundle_sha256,omitempty"`
 	LoaderImage              string                        `json:"loader_image,omitempty"`
 	RunnerImage              string                        `json:"runner_image,omitempty"`
 	Replicas                 int32                         `json:"replicas,omitempty"`
 	MaxReplicas              int32                         `json:"max_replicas,omitempty"`
-	PermissionsSHA256        string                        `json:"permissions_sha256,omitempty"`
 	AcknowledgedCapabilities []string                      `json:"acknowledged_capabilities,omitempty"`
 	DatabaseTier             mmv2alpha1.PluginDatabaseTier `json:"database_tier,omitempty"`
 	PrivilegedApproved       bool                          `json:"privileged_approved,omitempty"`
-	Enabled                  *bool                         `json:"enabled,omitempty"`
 }
 
 // DesiredStateSyncer pulls desired plugin state from Core over mTLS and reconciles
@@ -195,7 +214,7 @@ func (s *DesiredStateSyncer) SyncInstallation(ctx context.Context, mm *mmv1beta.
 			s.Log.Info("Skipping desired plugin entry with empty plugin_id")
 			continue
 		}
-		if dp.Enabled != nil && !*dp.Enabled {
+		if !dp.Enabled {
 			continue
 		}
 
@@ -282,7 +301,14 @@ func IsConsoleManaged(p *mmv2alpha1.MattermostPlugin) bool {
 }
 
 func (s *DesiredStateSyncer) buildDesiredSpec(mm *mmv1beta.Mattermost, dp DesiredPlugin) (mmv2alpha1.MattermostPluginSpec, error) {
-	hasBundle := strings.TrimSpace(dp.BundleURL) != ""
+	bundleURL := strings.TrimSpace(dp.BundleURL)
+	if bundleURL == "" && dp.Source == SourceBundle && strings.TrimSpace(dp.BundleSHA256) != "" {
+		bundleURL = fmt.Sprintf("%s%s/%s", OperatorBundlesPathPrefix, dp.PluginID, strings.TrimSpace(dp.BundleSHA256))
+	}
+	if strings.HasPrefix(bundleURL, "/") {
+		bundleURL = fmt.Sprintf("https://%s:%d%s", mmv2alpha1.CoreGatewayHost(mm.Namespace), pluginres.PortCoreGateway, bundleURL)
+	}
+	hasBundle := bundleURL != ""
 	hasImage := strings.TrimSpace(dp.Image) != ""
 	if !hasBundle && !hasImage {
 		return mmv2alpha1.MattermostPluginSpec{}, fmt.Errorf("desired plugin %q must specify either image or bundle_url", dp.PluginID)
@@ -325,9 +351,9 @@ func (s *DesiredStateSyncer) buildDesiredSpec(mm *mmv1beta.Mattermost, dp Desire
 	runtimeMode := dp.Runtime
 	if runtimeMode == "" {
 		if dp.ProtocolVersion == 1 {
-			runtimeMode = mmv2alpha1.PluginRuntimeV1Runner
+			runtimeMode = mmv2alpha1.PluginRuntimeRunner
 		} else {
-			runtimeMode = mmv2alpha1.PluginRuntimeV2
+			runtimeMode = mmv2alpha1.PluginRuntimeNative
 		}
 	}
 	placement := dp.Placement
@@ -363,7 +389,7 @@ func (s *DesiredStateSyncer) buildDesiredSpec(mm *mmv1beta.Mattermost, dp Desire
 	}
 	if hasBundle {
 		spec.Bundle = &mmv2alpha1.PluginBundleSource{
-			BundleURL:    dp.BundleURL,
+			BundleURL:    bundleURL,
 			BundleSHA256: dp.BundleSHA256,
 			LoaderImage:  dp.LoaderImage,
 			RunnerImage:  dp.RunnerImage,

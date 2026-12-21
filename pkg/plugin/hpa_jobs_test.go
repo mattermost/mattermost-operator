@@ -33,7 +33,7 @@ func TestBuildHPA(t *testing.T) {
 
 func TestBuildOnInstallAndSelfTestJobs(t *testing.T) {
 	p := samplePlugin("com.mattermost.weave")
-	p.Spec.Runtime = mmv2alpha1.PluginRuntimeV2
+	p.Spec.Runtime = mmv2alpha1.PluginRuntimeNative
 	assert.Nil(t, BuildOnInstallJob(p, "tls", "db"))
 	assert.Nil(t, BuildNetworkPolicySelfTestJob(p))
 

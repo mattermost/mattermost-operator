@@ -22,34 +22,36 @@ const (
 
 // RegistryStaticFilter matches Core's snake_case StaticFilter schema in registry.yaml.
 type RegistryStaticFilter struct {
-	MessageContains []string `json:"message_contains,omitempty"`
+	ChannelIDs      []string `json:"channel_ids,omitempty"`
+	TeamIDs         []string `json:"team_ids,omitempty"`
 	ChannelTypes    []string `json:"channel_types,omitempty"`
 	PostTypes       []string `json:"post_types,omitempty"`
+	MessageContains []string `json:"message_contains,omitempty"`
 }
 
-// RegistryEntry matches Core's PluginRegistry schema so both Operator CR and CRD-free
-// static ConfigMap paths consume the identical registry.yaml representation.
+// RegistryEntry matches Core's registry.PluginEntry YAML schema so Operator-rendered
+// registry.yaml ConfigMaps unmarshal losslessly into Core's StaticYAMLRegistry.
 type RegistryEntry struct {
 	PluginID                           string                          `json:"plugin_id"`
-	Namespace                          string                          `json:"namespace,omitempty"`
-	DNSSlug                            string                          `json:"dns_slug"`
-	PGSlug                             string                          `json:"pg_slug"`
 	Placement                          mmv2alpha1.PluginPlacement      `json:"placement"`
-	SkipDeactivateOnPlacementMigration bool                            `json:"skip_deactivate_on_placement_migration,omitempty"`
-	Runtime                            mmv2alpha1.PluginRuntime        `json:"runtime"`
-	ServiceName                        string                          `json:"service_name"`
-	Port                               int32                           `json:"port"`
-	SAN                                string                          `json:"san"`
-	ConfigSource                       mmv2alpha1.PluginConfigSource   `json:"config_source"`
-	ConsentApproved                    bool                            `json:"consent_approved,omitempty"`
-	ApprovedPermissionsSha256          string                          `json:"approved_permissions_sha256,omitempty"`
-	AcknowledgedCapabilities           []string                        `json:"acknowledged_capabilities,omitempty"`
+	Runtime                            mmv2alpha1.PluginRuntime        `json:"runtime,omitempty"`
+	ProtocolVersion                    int                             `json:"protocol_version,omitempty"`
+	Namespace                          string                          `json:"namespace,omitempty"`
+	ServiceName                        string                          `json:"service_name,omitempty"`
+	Port                               int32                           `json:"port,omitempty"`
+	Endpoints                          []string                        `json:"endpoints,omitempty"`
+	BridgeSchemaVersion                string                          `json:"bridge_schema_version,omitempty"`
 	StaticFilters                      map[string]RegistryStaticFilter `json:"static_filters,omitempty"`
+	ConsentApproved                    bool                            `json:"consent_approved,omitempty"`
+	LegacySharedDBOptIn                bool                            `json:"legacy_shared_db_opt_in,omitempty"`
+	Privileged                         bool                            `json:"privileged,omitempty"`
+	PrivilegedApproved                 bool                            `json:"privileged_approved,omitempty"`
+	ManagedBy                          string                          `json:"managed_by,omitempty"`
+	SkipDeactivateOnPlacementMigration bool                            `json:"skip_deactivate_on_placement_migration,omitempty"`
 }
 
 // RegistryDocument is the top-level structure rendered into registry.yaml.
 type RegistryDocument struct {
-	Version string          `json:"version"`
 	Plugins []RegistryEntry `json:"plugins"`
 }
 
@@ -62,43 +64,48 @@ func BuildRegistryConfigMap(mm *mmv1beta.Mattermost, plugins []mmv2alpha1.Matter
 		if p.DeletionTimestamp != nil {
 			continue
 		}
-		configSource := p.Spec.ConfigSource
-		if configSource == "" {
-			configSource = mmv2alpha1.PluginConfigSourceCR
-		}
 		placement := p.EffectivePlacement()
 		skipDeactivate := false
 		if p.Status.Cutover != nil && p.Status.Cutover.ActivePlacement != "" {
 			placement = p.Status.Cutover.ActivePlacement
 			skipDeactivate = p.Status.Cutover.SkipDeactivateOnPlacementMigration
 		}
+		runtime := p.EffectiveRuntime()
+		protocolVersion := 1
+		if runtime == mmv2alpha1.PluginRuntimeNative {
+			protocolVersion = 2
+		}
+		managedBy := mmv2alpha1.ManagedByGitOps
+		if p.Labels != nil && p.Labels[mmv2alpha1.LabelManagedBy] == mmv2alpha1.ManagedByConsole {
+			managedBy = mmv2alpha1.ManagedByConsole
+		}
 		var staticFilters map[string]RegistryStaticFilter
 		if len(p.Spec.StaticFilters) > 0 {
 			staticFilters = make(map[string]RegistryStaticFilter, len(p.Spec.StaticFilters))
 			for hook, f := range p.Spec.StaticFilters {
 				staticFilters[hook] = RegistryStaticFilter{
-					MessageContains: append([]string(nil), f.MessageContains...),
 					ChannelTypes:    append([]string(nil), f.ChannelTypes...),
 					PostTypes:       append([]string(nil), f.PostTypes...),
+					MessageContains: append([]string(nil), f.MessageContains...),
 				}
 			}
 		}
 		entries = append(entries, RegistryEntry{
 			PluginID:                           p.Spec.PluginID,
-			Namespace:                          p.Namespace,
-			DNSSlug:                            mmv2alpha1.DNSSlug(p.Spec.PluginID),
-			PGSlug:                             mmv2alpha1.PGSlug(p.Spec.PluginID),
 			Placement:                          placement,
-			SkipDeactivateOnPlacementMigration: skipDeactivate,
-			Runtime:                            p.EffectiveRuntime(),
+			Runtime:                            runtime,
+			ProtocolVersion:                    protocolVersion,
+			Namespace:                          p.Namespace,
 			ServiceName:                        fmt.Sprintf("%s.%s.svc", mmv2alpha1.ResourceName(p.Spec.PluginID), p.Namespace),
 			Port:                               PortMTLS,
-			SAN:                                mmv2alpha1.PluginSAN(p.Spec.PluginID, p.Namespace),
-			ConfigSource:                       configSource,
-			ConsentApproved:                    p.Status.State != mmv2alpha1.PluginStateApprovalRequired,
-			ApprovedPermissionsSha256:          p.Spec.PermissionsSHA256,
-			AcknowledgedCapabilities:           append([]string(nil), p.Spec.AcknowledgedCapabilities...),
+			BridgeSchemaVersion:                p.Spec.BridgeSchemaVersion,
 			StaticFilters:                      staticFilters,
+			ConsentApproved:                    p.Status.State != mmv2alpha1.PluginStateApprovalRequired,
+			LegacySharedDBOptIn:                p.Spec.Database.LegacySharedOptIn,
+			Privileged:                         p.EffectiveDatabaseTier() == mmv2alpha1.DatabaseTierPrivileged,
+			PrivilegedApproved:                 p.Spec.PrivilegedApproved,
+			ManagedBy:                          managedBy,
+			SkipDeactivateOnPlacementMigration: skipDeactivate,
 		})
 	}
 
@@ -107,7 +114,6 @@ func BuildRegistryConfigMap(mm *mmv1beta.Mattermost, plugins []mmv2alpha1.Matter
 	})
 
 	doc := RegistryDocument{
-		Version: "v2alpha1",
 		Plugins: entries,
 	}
 	raw, err := yaml.Marshal(doc)

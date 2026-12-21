@@ -31,7 +31,7 @@ var (
 	sha256HexRe    = regexp.MustCompile(`^[a-f0-9]{64}$`)
 )
 
-// ValidateDigestPinned enforces @sha256: digest pinning on Mode 4 (runtime: v2) OCI images
+// ValidateDigestPinned enforces @sha256: digest pinning on Mode 4 (runtime: native) OCI images
 // per Plugin v2 §3.4 & §4.2, unless spec.allowUnpinnedImage is explicitly set for dev.
 // When spec.bundle is configured, it validates BundleURL and 64-hex BundleSHA256 instead.
 func ValidateDigestPinned(p *mmv2alpha1.MattermostPlugin) error {
@@ -42,9 +42,9 @@ func ValidateDigestPinned(p *mmv2alpha1.MattermostPlugin) error {
 		if !sha256HexRe.MatchString(p.Spec.Bundle.BundleSHA256) {
 			return fmt.Errorf("spec.bundle.bundleSHA256 %q must be a 64-character lowercase hex SHA-256 digest", p.Spec.Bundle.BundleSHA256)
 		}
-		if p.Spec.Image != "" && p.EffectiveRuntime() == mmv2alpha1.PluginRuntimeV2 && !p.Spec.AllowUnpinnedImage {
+		if p.Spec.Image != "" && p.EffectiveRuntime() == mmv2alpha1.PluginRuntimeNative && !p.Spec.AllowUnpinnedImage {
 			if !sha256DigestRe.MatchString(p.Spec.Image) {
-				return fmt.Errorf("mode 4 (runtime: v2) image %q must be digest-pinned with @sha256:<64-hex>", p.Spec.Image)
+				return fmt.Errorf("mode 4 (runtime: native) image %q must be digest-pinned with @sha256:<64-hex>", p.Spec.Image)
 			}
 		}
 		return nil
@@ -53,11 +53,11 @@ func ValidateDigestPinned(p *mmv2alpha1.MattermostPlugin) error {
 	if strings.TrimSpace(p.Spec.Image) == "" {
 		return fmt.Errorf("either spec.image or spec.bundle must be specified")
 	}
-	if p.EffectiveRuntime() != mmv2alpha1.PluginRuntimeV2 || p.Spec.AllowUnpinnedImage {
+	if p.EffectiveRuntime() != mmv2alpha1.PluginRuntimeNative || p.Spec.AllowUnpinnedImage {
 		return nil
 	}
 	if !sha256DigestRe.MatchString(p.Spec.Image) {
-		return fmt.Errorf("mode 4 (runtime: v2) image %q must be digest-pinned with @sha256:<64-hex>", p.Spec.Image)
+		return fmt.Errorf("mode 4 (runtime: native) image %q must be digest-pinned with @sha256:<64-hex>", p.Spec.Image)
 	}
 	return nil
 }
@@ -101,7 +101,7 @@ func ValidateConsent(p *mmv2alpha1.MattermostPlugin) string {
 	if configSource == "" {
 		configSource = mmv2alpha1.PluginConfigSourceCR
 	}
-	if p.EffectiveRuntime() == mmv2alpha1.PluginRuntimeV2 && configSource == mmv2alpha1.PluginConfigSourceCR {
+	if p.EffectiveRuntime() == mmv2alpha1.PluginRuntimeNative && configSource == mmv2alpha1.PluginConfigSourceCR {
 		if p.Spec.PermissionsSHA256 == "" {
 			return "GitOps Mode 4 plugin requires spec.permissionsSha256"
 		}

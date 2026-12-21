@@ -12,7 +12,7 @@ import (
 // ValidateClosedGuardReplicas enforces Plugin v2 §4.2 preflight: closed Mode 4 guards
 // require replicas >= 2 so a single pod restart never fail-closes guarded channels.
 func ValidateClosedGuardReplicas(p *mmv2alpha1.MattermostPlugin) error {
-	if p.EffectiveRuntime() == mmv2alpha1.PluginRuntimeV2 && p.Spec.HasClosedGuard && p.EffectiveReplicas() < 2 {
+	if p.EffectiveRuntime() == mmv2alpha1.PluginRuntimeNative && p.Spec.HasClosedGuard && p.EffectiveReplicas() < 2 {
 		return fmt.Errorf("closed Mode 4 guard plugin requires replicas >= 2 (got %d)", p.EffectiveReplicas())
 	}
 	return nil

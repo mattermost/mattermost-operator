@@ -7,7 +7,7 @@ spec:
   mattermostRef:
     name: mm-example
   placement: remote
-  runtime: v2
+  runtime: native
   image: mattermost/plugin-legal-hold@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
   permissionsSha256: "5555555555555555555555555555555555555555555555555555555555555555"
   acknowledgedCapabilities:

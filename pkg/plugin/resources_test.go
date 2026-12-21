@@ -79,7 +79,7 @@ func TestBuildDeploymentNoDSNByDefault(t *testing.T) {
 	}
 	assert.Equal(t, "mtls", envMap[EnvPluginMode])
 	assert.Equal(t, ":8443", envMap[EnvPluginListenAddr])
-	assert.Equal(t, ":9090", envMap[EnvPluginMetricsAddr])
+	assert.Equal(t, ":9090", envMap[EnvPluginProbeAddr])
 	assert.Equal(t, "https://mm-core-gateway.mattermost.svc:8444", envMap[EnvPluginGatewayURL])
 	assert.Equal(t, MountPathTLS, envMap[EnvPluginTLSDir])
 	assert.Equal(t, "4", envMap[EnvPluginPoolDivisor])
@@ -96,7 +96,7 @@ func TestBuildDeploymentNoDSNByDefault(t *testing.T) {
 
 func TestBuildDeploymentWithDBAndSecretRefs(t *testing.T) {
 	p := samplePlugin("com.mattermost.weave")
-	p.Spec.Runtime = mmv2alpha1.PluginRuntimeV2
+	p.Spec.Runtime = mmv2alpha1.PluginRuntimeNative
 	p.Spec.Database.Tier = mmv2alpha1.PluginDatabaseTierOwnTables
 	p.Spec.Database.PoolerMode = mmv2alpha1.PluginPoolerModeTransaction
 	p.Spec.SecretRefs = []corev1.LocalObjectReference{{Name: "weave-encryption-key"}}
@@ -214,7 +214,7 @@ func TestBuildRegistryConfigMap(t *testing.T) {
 
 func TestBuildProvisionerJob(t *testing.T) {
 	p := samplePlugin("com.mattermost.weave")
-	p.Spec.Runtime = mmv2alpha1.PluginRuntimeV2
+	p.Spec.Runtime = mmv2alpha1.PluginRuntimeNative
 	p.Spec.Database.Tier = mmv2alpha1.PluginDatabaseTierNone
 	assert.False(t, NeedsProvisionerJob(p))
 	assert.Nil(t, BuildProvisionerJob(p, 1))
@@ -236,7 +236,7 @@ func TestBuildProvisionerJob(t *testing.T) {
 
 func TestBuildDeploymentMultiDSNAndCredentialHelperSidecar(t *testing.T) {
 	p := samplePlugin("com.mattermost.agents")
-	p.Spec.Runtime = mmv2alpha1.PluginRuntimeV2
+	p.Spec.Runtime = mmv2alpha1.PluginRuntimeNative
 	p.Spec.Database.Tier = mmv2alpha1.PluginDatabaseTierOwnTables
 	p.Spec.Database.ReplicaDsnEnabled = true
 	p.Spec.Database.SessionDsnEnabled = true
@@ -277,7 +277,7 @@ func TestBuildPluginDeploymentWithBundleLoader(t *testing.T) {
 	bundleURL := "https://mm-core-gateway.mattermost.svc:8444/v2/operator/bundles/com.mattermost.demo"
 
 	p := samplePlugin("com.mattermost.demo")
-	p.Spec.Runtime = mmv2alpha1.PluginRuntimeV2
+	p.Spec.Runtime = mmv2alpha1.PluginRuntimeNative
 	p.Spec.Image = ""
 	p.Spec.Bundle = &mmv2alpha1.PluginBundleSource{
 		BundleURL:    bundleURL,
@@ -373,7 +373,7 @@ func TestBuildPluginDeploymentV1RunnerBundle(t *testing.T) {
 	bundleURL := "https://mm-core-gateway.mattermost.svc:8444/v2/operator/bundles/com.mattermost.v1-legacy"
 
 	p := samplePlugin("com.mattermost.v1-legacy")
-	p.Spec.Runtime = mmv2alpha1.PluginRuntimeV1Runner
+	p.Spec.Runtime = mmv2alpha1.PluginRuntimeRunner
 	p.Spec.Image = ""
 	p.Spec.Bundle = &mmv2alpha1.PluginBundleSource{
 		BundleURL:    bundleURL,
@@ -426,7 +426,7 @@ func TestBuildPluginDeploymentV1RunnerBundle(t *testing.T) {
 	for _, e := range mainC.Env {
 		mainEnv[e.Name] = e.Value
 	}
-	assert.Equal(t, "v1-runner", mainEnv[EnvPluginRuntime])
+	assert.Equal(t, "runner", mainEnv[EnvPluginRuntime])
 	assert.Equal(t, MountPathPluginBundle, mainEnv[EnvLoaderBundleDir])
 	assert.Equal(t, "true", mainEnv[EnvPluginV1Supervise])
 

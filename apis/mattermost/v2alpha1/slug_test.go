@@ -99,7 +99,7 @@ func TestMattermostPluginHelpers(t *testing.T) {
 	p.Spec.Database.LegacySharedOptIn = true
 	assert.True(t, p.RequiresDatabase())
 
-	p.Spec.Runtime = PluginRuntimeV2
+	p.Spec.Runtime = PluginRuntimeNative
 	assert.False(t, p.RequiresDatabase())
 
 	p.Spec.Database.Tier = PluginDatabaseTierOwnTables

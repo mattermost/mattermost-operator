@@ -14,7 +14,7 @@ import (
 
 func TestValidateClosedGuardReplicas(t *testing.T) {
 	p := samplePlugin("com.mattermost.boardsv2")
-	p.Spec.Runtime = mmv2alpha1.PluginRuntimeV2
+	p.Spec.Runtime = mmv2alpha1.PluginRuntimeNative
 	p.Spec.HasClosedGuard = true
 	p.Spec.Replicas = int32Ptr(1)
 	assert.ErrorContains(t, ValidateClosedGuardReplicas(p), "replicas >= 2")
@@ -25,7 +25,7 @@ func TestValidateClosedGuardReplicas(t *testing.T) {
 
 func TestEvaluateCutover(t *testing.T) {
 	p := samplePlugin("com.mattermost.boardsv2")
-	p.Spec.Runtime = mmv2alpha1.PluginRuntimeV2
+	p.Spec.Runtime = mmv2alpha1.PluginRuntimeNative
 	p.Spec.Replicas = int32Ptr(2)
 	p.Spec.Cutover = &mmv2alpha1.PluginCutoverSpec{Enabled: true}
 
