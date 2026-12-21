@@ -7,6 +7,8 @@ import (
 
 	"github.com/go-logr/logr"
 	mmv1beta "github.com/mattermost/mattermost-operator/apis/mattermost/v1beta1"
+	mmv2alpha1 "github.com/mattermost/mattermost-operator/apis/mattermost/v2alpha1"
+	pluginres "github.com/mattermost/mattermost-operator/pkg/plugin"
 	pkgUtils "github.com/mattermost/mattermost-operator/pkg/utils"
 
 	rbacv1 "k8s.io/api/rbac/v1"
@@ -23,6 +25,7 @@ import (
 
 const (
 	ingressClassAnnotation = "kubernetes.io/ingress.class"
+	defaultCorePreStopSec  = int64(10)
 )
 
 // sanitizeIngressAnnotations filters out annotations that could allow arbitrary
@@ -293,8 +296,48 @@ func GenerateDeploymentV1Beta(mattermost *mmv1beta.Mattermost, db DatabaseConfig
 	}
 
 	// Base volumes
-	volumes := mattermost.Spec.Volumes
-	volumeMounts := mattermost.Spec.VolumeMounts
+	volumes := append([]corev1.Volume(nil), mattermost.Spec.Volumes...)
+	volumeMounts := append([]corev1.VolumeMount(nil), mattermost.Spec.VolumeMounts...)
+
+	// Auto-mount the Plugin v2 registry.yaml ConfigMap (optional so installations
+	// without MattermostPlugin CRs never block pod startup).
+	if mattermost.Name != "" {
+		hasRegVol := false
+		for _, v := range volumes {
+			if v.Name == pluginres.PluginRegistryVolumeName {
+				hasRegVol = true
+				break
+			}
+		}
+		if !hasRegVol {
+			optional := true
+			volumes = append(volumes, corev1.Volume{
+				Name: pluginres.PluginRegistryVolumeName,
+				VolumeSource: corev1.VolumeSource{
+					ConfigMap: &corev1.ConfigMapVolumeSource{
+						LocalObjectReference: corev1.LocalObjectReference{
+							Name: mmv2alpha1.RegistryConfigMapName(mattermost.Name),
+						},
+						Optional: &optional,
+					},
+				},
+			})
+		}
+		hasRegMount := false
+		for _, vm := range volumeMounts {
+			if vm.Name == pluginres.PluginRegistryVolumeName {
+				hasRegMount = true
+				break
+			}
+		}
+		if !hasRegMount {
+			volumeMounts = append(volumeMounts, corev1.VolumeMount{
+				Name:      pluginres.PluginRegistryVolumeName,
+				MountPath: pluginres.MountPathPluginRegistry,
+				ReadOnly:  true,
+			})
+		}
+	}
 
 	// File Store
 	envVarFileStore := fileStore.EnvVars(mattermost)
@@ -441,9 +484,14 @@ func GenerateDeploymentV1Beta(mattermost *mmv1beta.Mattermost, db DatabaseConfig
 			Command:                  command,
 			Env:                      envVars,
 			Ports:                    containerPorts,
-			ReadinessProbe:           readiness,
-			LivenessProbe:            liveness,
-			VolumeMounts:             volumeMounts,
+			ReadinessProbe: readiness,
+			LivenessProbe:  liveness,
+			Lifecycle: &corev1.Lifecycle{
+				PreStop: &corev1.LifecycleHandler{
+					Sleep: &corev1.SleepAction{Seconds: defaultCorePreStopSec},
+				},
+			},
+			VolumeMounts:    volumeMounts,
 			Resources:                mattermost.Spec.Scheduling.Resources,
 			SecurityContext:          containerSecurityContext,
 		},

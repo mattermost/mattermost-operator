@@ -6,7 +6,9 @@ import (
 
 	"github.com/go-logr/logr"
 	mmv1beta "github.com/mattermost/mattermost-operator/apis/mattermost/v1beta1"
+	mmv2alpha1 "github.com/mattermost/mattermost-operator/apis/mattermost/v2alpha1"
 	"github.com/mattermost/mattermost-operator/pkg/database"
+	pluginres "github.com/mattermost/mattermost-operator/pkg/plugin"
 	"github.com/mattermost/mattermost-operator/pkg/utils"
 	appsv1 "k8s.io/api/apps/v1"
 	networkingv1 "k8s.io/api/networking/v1"
@@ -1450,4 +1452,66 @@ func TestGenerateALBIngress_V1Beta_SnippetAnnotationsFiltered(t *testing.T) {
 	assert.Equal(t, "500M", ingress.Annotations["nginx.ingress.kubernetes.io/proxy-body-size"])
 	assert.NotContains(t, ingress.Annotations, "nginx.ingress.kubernetes.io/configuration-snippet")
 	assert.NotContains(t, ingress.Annotations, "nginx.ingress.kubernetes.io/server-snippet")
+}
+
+func TestGenerateDeploymentV1Beta_PluginRegistryAutoMountAndPreStop(t *testing.T) {
+	mattermost := &mmv1beta.Mattermost{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "mm-prod",
+			Namespace: "mattermost",
+		},
+		Spec: mmv1beta.MattermostSpec{
+			Image:   "mattermost/mattermost-enterprise-edition",
+			Version: "10.0.0",
+		},
+	}
+
+	dep := GenerateDeploymentV1Beta(mattermost, &UnmanagedDBConfig{}, &ExternalFileStore{}, mattermost.Name, "mm.example.com", mattermost.Name, mattermost.GetImageName())
+	require.NotNil(t, dep)
+
+	// Verify auto-mounted optional registry.yaml ConfigMap volume.
+	var regVol *corev1.Volume
+	for i := range dep.Spec.Template.Spec.Volumes {
+		if dep.Spec.Template.Spec.Volumes[i].Name == pluginres.PluginRegistryVolumeName {
+			regVol = &dep.Spec.Template.Spec.Volumes[i]
+			break
+		}
+	}
+	require.NotNil(t, regVol, "expected plugin-v2-registry volume to be auto-mounted")
+	require.NotNil(t, regVol.ConfigMap)
+	assert.Equal(t, mmv2alpha1.RegistryConfigMapName("mm-prod"), regVol.ConfigMap.Name)
+	require.NotNil(t, regVol.ConfigMap.Optional)
+	assert.True(t, *regVol.ConfigMap.Optional)
+
+	appContainer := mmv1beta.GetMattermostAppContainerFromDeployment(dep)
+	require.NotNil(t, appContainer)
+
+	var regMount *corev1.VolumeMount
+	for i := range appContainer.VolumeMounts {
+		if appContainer.VolumeMounts[i].Name == pluginres.PluginRegistryVolumeName {
+			regMount = &appContainer.VolumeMounts[i]
+			break
+		}
+	}
+	require.NotNil(t, regMount, "expected plugin-v2-registry volumeMount on Core container")
+	assert.Equal(t, pluginres.MountPathPluginRegistry, regMount.MountPath)
+	assert.True(t, regMount.ReadOnly)
+
+	// Verify FN-4 Core container lifecycle.preStop sleep hook.
+	require.NotNil(t, appContainer.Lifecycle)
+	require.NotNil(t, appContainer.Lifecycle.PreStop)
+	require.NotNil(t, appContainer.Lifecycle.PreStop.Sleep)
+	assert.Equal(t, int64(10), appContainer.Lifecycle.PreStop.Sleep.Seconds)
+
+	// Verify user-supplied plugin-v2-registry volume is not duplicated.
+	mattermost.Spec.Volumes = []corev1.Volume{{Name: pluginres.PluginRegistryVolumeName}}
+	mattermost.Spec.VolumeMounts = []corev1.VolumeMount{{Name: pluginres.PluginRegistryVolumeName, MountPath: "/custom"}}
+	depCustom := GenerateDeploymentV1Beta(mattermost, &UnmanagedDBConfig{}, &ExternalFileStore{}, mattermost.Name, "mm.example.com", mattermost.Name, mattermost.GetImageName())
+	volCount := 0
+	for _, v := range depCustom.Spec.Template.Spec.Volumes {
+		if v.Name == pluginres.PluginRegistryVolumeName {
+			volCount++
+		}
+	}
+	assert.Equal(t, 1, volCount)
 }

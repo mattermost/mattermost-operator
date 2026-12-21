@@ -40,16 +40,14 @@ const (
 )
 
 // PluginDatabaseTier selects the v2 database access tier.
-// +kubebuilder:validation:Enum=none;own_tables;compliance_views;all_tables;privileged
+// +kubebuilder:validation:Enum=none;own_tables;privileged
 type PluginDatabaseTier string
 
 const (
-	PluginDatabaseTierNone            PluginDatabaseTier = "none"
-	PluginDatabaseTierOwnTables       PluginDatabaseTier = "own_tables"
-	PluginDatabaseTierComplianceViews PluginDatabaseTier = "compliance_views"
-	PluginDatabaseTierAllTables       PluginDatabaseTier = "all_tables"
-	DatabaseTierPrivileged            PluginDatabaseTier = "privileged"
-	PluginDatabaseTierPrivileged      PluginDatabaseTier = DatabaseTierPrivileged
+	PluginDatabaseTierNone       PluginDatabaseTier = "none"
+	PluginDatabaseTierOwnTables  PluginDatabaseTier = "own_tables"
+	DatabaseTierPrivileged       PluginDatabaseTier = "privileged"
+	PluginDatabaseTierPrivileged PluginDatabaseTier = DatabaseTierPrivileged
 )
 
 // PluginPoolerMode selects the database connection pooler mode.
@@ -142,7 +140,7 @@ const (
 	DefaultLoaderImage = "mattermost/plugin-v2-loader:latest"
 
 	// DefaultRunnerImage is the default main container image used to supervise unmodified
-	// v1 plugin bundles when runtime is v1-runner.
+	// v1 plugin bundles when runtime is runner.
 	DefaultRunnerImage = "mattermost/plugin-runner:latest"
 )
 
@@ -442,13 +440,13 @@ type MattermostPluginSpec struct {
 	// +optional
 	Placement PluginPlacement `json:"placement,omitempty"`
 
-	// Runtime selects "runner" (Mode 2 v1 bridge) or "v2" (Mode 4 standalone pod).
+	// Runtime selects "runner" (Mode 2 v1 bridge) or "native" (Mode 4 standalone pod).
 	// +kubebuilder:default=runner
 	// +optional
 	Runtime PluginRuntime `json:"runtime,omitempty"`
 
 	// Image is the container image for the plugin or plugin-runner pod.
-	// Mode 4 (runtime: v2) requires digest-pinned @sha256: references unless allowUnpinnedImage is true.
+	// Mode 4 (runtime: native) requires digest-pinned @sha256: references unless allowUnpinnedImage is true.
 	// Optional when spec.bundle is configured for System Console .tar.gz installs.
 	// +optional
 	Image string `json:"image,omitempty"`

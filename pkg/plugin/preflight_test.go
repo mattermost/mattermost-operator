@@ -71,11 +71,8 @@ func TestValidateConsent(t *testing.T) {
 	p.Spec.PermissionsSHA256 = validHash
 	assert.Empty(t, ValidateConsent(p))
 
-	// Critical DB tiers require explicit acknowledgement.
-	p.Spec.Database.Tier = mmv2alpha1.PluginDatabaseTierAllTables
-	assert.Contains(t, ValidateConsent(p), CapabilityDBAllTables)
-
-	p.Spec.AcknowledgedCapabilities = []string{CapabilityDBAllTables}
+	// Narrowed 3-tier DB vocabulary: none, own_tables, privileged (privileged is gated by spec.privilegedApproved in reconciler).
+	p.Spec.Database.Tier = mmv2alpha1.PluginDatabaseTierPrivileged
 	assert.Empty(t, ValidateConsent(p))
 
 	// Discouraged shared-role fallback requires db:shared_role acknowledgement.

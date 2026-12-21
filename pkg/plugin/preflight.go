@@ -14,10 +14,6 @@ import (
 const (
 	// CapabilityDBSharedRole is the Critical capability required for the discouraged shared-role fallback.
 	CapabilityDBSharedRole = "db:shared_role"
-	// CapabilityDBAllTables is the Critical capability required for Tier 2b all_tables access.
-	CapabilityDBAllTables = "db:all_tables"
-	// CapabilityDBComplianceViews is the Critical capability required for Tier 2a compliance_views access.
-	CapabilityDBComplianceViews = "db:compliance_views"
 	// CapabilityLegacySharedDB is the Critical capability required for Mode 2 legacySharedOptIn.
 	CapabilityLegacySharedDB = "db:legacy_shared"
 
@@ -79,16 +75,6 @@ func ValidateConsent(p *mmv2alpha1.MattermostPlugin) string {
 	if p.EffectiveRuntime() == mmv2alpha1.PluginRuntimeRunner && p.Spec.Database.LegacySharedOptIn {
 		if _, ok := ack[CapabilityLegacySharedDB]; !ok {
 			missing = append(missing, CapabilityLegacySharedDB)
-		}
-	}
-	switch p.EffectiveDatabaseTier() {
-	case mmv2alpha1.PluginDatabaseTierAllTables:
-		if _, ok := ack[CapabilityDBAllTables]; !ok {
-			missing = append(missing, CapabilityDBAllTables)
-		}
-	case mmv2alpha1.PluginDatabaseTierComplianceViews:
-		if _, ok := ack[CapabilityDBComplianceViews]; !ok {
-			missing = append(missing, CapabilityDBComplianceViews)
 		}
 	}
 

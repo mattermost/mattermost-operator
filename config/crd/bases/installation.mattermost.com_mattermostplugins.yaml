@@ -703,8 +703,6 @@ spec:
                     enum:
                     - none
                     - own_tables
-                    - compliance_views
-                    - all_tables
                     - privileged
                     type: string
                 type: object

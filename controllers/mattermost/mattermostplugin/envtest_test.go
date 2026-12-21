@@ -481,4 +481,48 @@ func TestMattermostPluginEnvtestE2E(t *testing.T) {
 	}
 	assert.Equal(t, pluginres.MountPathPluginBundle, v1MainEnv[pluginres.EnvLoaderBundleDir])
 	assert.Equal(t, "true", v1MainEnv[pluginres.EnvPluginV1Supervise])
+
+	// 10. Narrowed CRD database.tier enum rejects compliance_views and all_tables at kube-apiserver.
+	for _, badTier := range []string{"compliance_views", "all_tables"} {
+		badCR := &mmv2alpha1.MattermostPlugin{
+			ObjectMeta: metav1.ObjectMeta{Name: "bad-tier-" + strings.ReplaceAll(badTier, "_", "-"), Namespace: ns.Name},
+			Spec: mmv2alpha1.MattermostPluginSpec{
+				PluginID:      "com.mattermost." + badTier,
+				MattermostRef: corev1.LocalObjectReference{Name: mm.Name},
+				Placement:     mmv2alpha1.PluginPlacementRemote,
+				Runtime:       mmv2alpha1.PluginRuntimeRunner,
+				Image:         "mattermost/plugin-runner:sha-e2e-001",
+				Database: mmv2alpha1.PluginDatabaseSpec{
+					Tier: mmv2alpha1.PluginDatabaseTier(badTier),
+				},
+			},
+		}
+		err := k8sClient.Create(ctx, badCR)
+		require.Error(t, err, "CRD OpenAPI validation must reject database.tier=%s", badTier)
+	}
+
+	// 11. FN-4: kubectl.kubernetes.io/restartedAt annotation survives controller reconcile.
+	require.NoError(t, k8sClient.Get(ctx, v1ResKey, &v1Dep))
+	if v1Dep.Spec.Template.Annotations == nil {
+		v1Dep.Spec.Template.Annotations = map[string]string{}
+	}
+	const restartedAt = "2026-12-21T16:45:00Z"
+	v1Dep.Spec.Template.Annotations["kubectl.kubernetes.io/restartedAt"] = restartedAt
+	require.NoError(t, k8sClient.Update(ctx, &v1Dep))
+
+	// Trigger reconcile via a harmless CR annotation update and assert restartedAt is preserved.
+	require.NoError(t, k8sClient.Get(ctx, types.NamespacedName{Name: v1CR.Name, Namespace: ns.Name}, v1CR))
+	if v1CR.Annotations == nil {
+		v1CR.Annotations = map[string]string{}
+	}
+	v1CR.Annotations["test.mattermost.com/trigger"] = "1"
+	require.NoError(t, k8sClient.Update(ctx, v1CR))
+
+	require.Eventually(t, func() bool {
+		var cur appsv1.Deployment
+		if err := k8sClient.Get(ctx, v1ResKey, &cur); err != nil {
+			return false
+		}
+		return cur.Spec.Template.Annotations["kubectl.kubernetes.io/restartedAt"] == restartedAt
+	}, 5*time.Second, 100*time.Millisecond)
 }

@@ -808,6 +808,21 @@ func (r *MattermostPluginReconciler) reconcileDeployment(ctx context.Context, p 
 	if p.Spec.Autoscaling != nil && p.Spec.Autoscaling.Enabled && existing.Spec.Replicas != nil {
 		desired.Spec.Replicas = existing.Spec.Replicas
 	}
+	// Preserve non-Operator pod template annotations (e.g. kubectl.kubernetes.io/restartedAt
+	// from `kubectl rollout restart`) while letting Operator-owned annotations win.
+	if len(existing.Spec.Template.Annotations) > 0 {
+		if desired.Spec.Template.Annotations == nil {
+			desired.Spec.Template.Annotations = make(map[string]string, len(existing.Spec.Template.Annotations))
+		}
+		for k, v := range existing.Spec.Template.Annotations {
+			if k == pluginres.AnnotationSharedDBSecretVersion {
+				continue
+			}
+			if _, owned := desired.Spec.Template.Annotations[k]; !owned {
+				desired.Spec.Template.Annotations[k] = v
+			}
+		}
+	}
 	existing.Spec = desired.Spec
 	existing.Labels = desired.Labels
 	if err := r.Update(ctx, existing); err != nil {

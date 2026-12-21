@@ -29,20 +29,54 @@ func TestDesiredPluginContractWithCoreGatewayPayload(t *testing.T) {
 	sha := strings.Repeat("a", 64)
 	permSHA := strings.Repeat("b", 64)
 
-	// Exact JSON emitted by Core's gateway.DesiredPluginsResponse (relative bundle_url, bool enabled, source, revision).
+	// Exact JSON emitted by Core's gateway.DesiredPluginsResponse including the expanded contract fields:
+	// protocol_version, runtime, database_tier, privileged_approved, replicas, and max_replicas.
 	corePayload := `{
-		"revision": 7,
+		"revision": 9,
 		"plugins": [
 			{
-				"plugin_id": "com.mattermost.e2ev2",
+				"plugin_id": "com.mattermost.e2ev1",
 				"version": "1.2.3",
 				"enabled": true,
 				"source": "bundle",
 				"bundle_sha256": "` + sha + `",
-				"bundle_url": "/v2/operator/bundles/com.mattermost.e2ev2/` + sha + `",
+				"bundle_url": "/v2/operator/bundles/com.mattermost.e2ev1/` + sha + `",
 				"permissions_sha256": "` + permSHA + `",
 				"consent_approved": true,
-				"revision": 7
+				"revision": 8,
+				"protocol_version": 1,
+				"runtime": "runner",
+				"database_tier": "none",
+				"privileged_approved": false,
+				"replicas": 2,
+				"max_replicas": 4
+			},
+			{
+				"plugin_id": "com.mattermost.e2ev2",
+				"version": "2.1.0",
+				"enabled": true,
+				"source": "oci",
+				"image": "ghcr.io/mattermost/e2ev2@sha256:` + sha + `",
+				"permissions_sha256": "` + permSHA + `",
+				"consent_approved": true,
+				"revision": 9,
+				"protocol_version": 2,
+				"runtime": "native",
+				"database_tier": "privileged",
+				"privileged_approved": true,
+				"replicas": 2,
+				"max_replicas": 5
+			},
+			{
+				"plugin_id": "com.mattermost.badtier",
+				"version": "0.2.0",
+				"enabled": true,
+				"source": "oci",
+				"image": "ghcr.io/mattermost/badtier@sha256:` + sha + `",
+				"permissions_sha256": "` + permSHA + `",
+				"consent_approved": true,
+				"revision": 9,
+				"database_tier": "compliance_views"
 			},
 			{
 				"plugin_id": "com.mattermost.disabled",
@@ -70,18 +104,36 @@ func TestDesiredPluginContractWithCoreGatewayPayload(t *testing.T) {
 	ctx := context.Background()
 	require.NoError(t, syncer.SyncInstallation(ctx, mm))
 
-	crKey := types.NamespacedName{Name: mmv2alpha1.ResourceName("com.mattermost.e2ev2"), Namespace: mm.Namespace}
-	cr := &mmv2alpha1.MattermostPlugin{}
-	require.NoError(t, k8sClient.Get(ctx, crKey, cr))
-	assert.Equal(t, mmv2alpha1.PluginRuntimeNative, cr.Spec.Runtime)
-	assert.Equal(t, mmv2alpha1.PluginPlacementRemote, cr.Spec.Placement)
-	assert.Equal(t, permSHA, cr.Spec.PermissionsSHA256)
-	require.NotNil(t, cr.Spec.Bundle)
-	assert.Equal(t, "https://mm-core-gateway.mattermost.svc:8444/v2/operator/bundles/com.mattermost.e2ev2/"+sha, cr.Spec.Bundle.BundleURL)
-	assert.Equal(t, sha, cr.Spec.Bundle.BundleSHA256)
+	// Console-uploaded v1 bundle routes automatically to runtime: runner with replicas/maxReplicas.
+	v1Key := types.NamespacedName{Name: mmv2alpha1.ResourceName("com.mattermost.e2ev1"), Namespace: mm.Namespace}
+	v1CR := &mmv2alpha1.MattermostPlugin{}
+	require.NoError(t, k8sClient.Get(ctx, v1Key, v1CR))
+	assert.Equal(t, mmv2alpha1.PluginRuntimeRunner, v1CR.Spec.Runtime)
+	assert.Equal(t, mmv2alpha1.PluginPlacementRemote, v1CR.Spec.Placement)
+	assert.Equal(t, mmv2alpha1.PluginDatabaseTierNone, v1CR.Spec.Database.Tier)
+	assert.False(t, v1CR.Spec.PrivilegedApproved)
+	require.NotNil(t, v1CR.Spec.Replicas)
+	assert.Equal(t, int32(2), *v1CR.Spec.Replicas)
+	require.NotNil(t, v1CR.Spec.MaxReplicas)
+	assert.Equal(t, int32(4), *v1CR.Spec.MaxReplicas)
+	require.NotNil(t, v1CR.Spec.Bundle)
+	assert.Equal(t, "https://mm-core-gateway.mattermost.svc:8444/v2/operator/bundles/com.mattermost.e2ev1/"+sha, v1CR.Spec.Bundle.BundleURL)
+	assert.Equal(t, sha, v1CR.Spec.Bundle.BundleSHA256)
 
-	// Disabled plugin (enabled: false) must not be created.
+	// Privileged native v2 plugin propagates database_tier and privileged_approved.
+	v2Key := types.NamespacedName{Name: mmv2alpha1.ResourceName("com.mattermost.e2ev2"), Namespace: mm.Namespace}
+	v2CR := &mmv2alpha1.MattermostPlugin{}
+	require.NoError(t, k8sClient.Get(ctx, v2Key, v2CR))
+	assert.Equal(t, mmv2alpha1.PluginRuntimeNative, v2CR.Spec.Runtime)
+	assert.Equal(t, mmv2alpha1.PluginDatabaseTierPrivileged, v2CR.Spec.Database.Tier)
+	assert.True(t, v2CR.Spec.PrivilegedApproved)
+	require.NotNil(t, v2CR.Spec.Replicas)
+	assert.Equal(t, int32(2), *v2CR.Spec.Replicas)
+	require.NotNil(t, v2CR.Spec.MaxReplicas)
+	assert.Equal(t, int32(5), *v2CR.Spec.MaxReplicas)
+
+	// Disabled plugin and legacy compliance_views plugin must not be created.
 	list := &mmv2alpha1.MattermostPluginList{}
 	require.NoError(t, k8sClient.List(ctx, list))
-	assert.Len(t, list.Items, 1)
+	assert.Len(t, list.Items, 2)
 }

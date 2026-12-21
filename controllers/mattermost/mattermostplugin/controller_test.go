@@ -541,3 +541,50 @@ func TestLiveCutoverAndRollbackUpdatesRegistryAtomically(t *testing.T) {
 	assert.Equal(t, mmv2alpha1.PluginPlacementInProcess, e3.Placement)
 	assert.True(t, e3.SkipDeactivateOnPlacementMigration)
 }
+
+func TestReconcileDeploymentPreservesRestartedAtAnnotation(t *testing.T) {
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	mm := &mmv1beta.Mattermost{
+		ObjectMeta: metav1.ObjectMeta{Name: "mm-prod", Namespace: "mattermost"},
+	}
+	pluginCR := &mmv2alpha1.MattermostPlugin{
+		ObjectMeta: metav1.ObjectMeta{Name: "github", Namespace: "mattermost"},
+		Spec: mmv2alpha1.MattermostPluginSpec{
+			PluginID:      "github",
+			MattermostRef: corev1.LocalObjectReference{Name: "mm-prod"},
+			Placement:     mmv2alpha1.PluginPlacementRemote,
+			Runtime:       mmv2alpha1.PluginRuntimeRunner,
+			Image:         "mattermost/plugin-runner:v10.0.0",
+			Replicas:      int32Ptr(1),
+		},
+	}
+
+	r, c := newFakeReconciler(t, func() time.Time { return now }, mm, pluginCR)
+	req := ctrl.Request{NamespacedName: types.NamespacedName{Name: "github", Namespace: "mattermost"}}
+	ctx := context.Background()
+
+	_, err := r.Reconcile(ctx, req)
+	require.NoError(t, err)
+
+	depKey := types.NamespacedName{Name: mmv2alpha1.ResourceName("github"), Namespace: "mattermost"}
+	dep := &appsv1.Deployment{}
+	require.NoError(t, c.Get(ctx, depKey, dep))
+
+	// Simulate `kubectl rollout restart` + a custom user pod annotation.
+	if dep.Spec.Template.Annotations == nil {
+		dep.Spec.Template.Annotations = map[string]string{}
+	}
+	const restartedAt = "2026-12-21T16:30:00Z"
+	dep.Spec.Template.Annotations["kubectl.kubernetes.io/restartedAt"] = restartedAt
+	dep.Spec.Template.Annotations["example.com/custom"] = "keep-me"
+	require.NoError(t, c.Update(ctx, dep))
+
+	// Re-reconcile and verify annotations are preserved.
+	_, err = r.Reconcile(ctx, req)
+	require.NoError(t, err)
+
+	updated := &appsv1.Deployment{}
+	require.NoError(t, c.Get(ctx, depKey, updated))
+	assert.Equal(t, restartedAt, updated.Spec.Template.Annotations["kubectl.kubernetes.io/restartedAt"])
+	assert.Equal(t, "keep-me", updated.Spec.Template.Annotations["example.com/custom"])
+}

@@ -26,11 +26,13 @@ const (
 	MountPathDB            = "/var/run/secrets/mattermost/db"
 	MountPathPluginSecrets = "/var/run/secrets/mattermost/plugin-secrets"
 	MountPathTmp           = "/tmp"
-	MountPathBundle        = "/var/run/mattermost/bundle"
-	MountPathPluginBundle  = "/run/plugin-bundle"
+	MountPathBundle         = "/var/run/mattermost/bundle"
+	MountPathPluginBundle   = "/run/plugin-bundle"
+	MountPathPluginRegistry = "/var/run/mattermost/plugin-registry"
 
-	PluginBundleVolumeName  = "plugin-bundle"
-	LoaderInitContainerName = "plugin-v2-loader"
+	PluginBundleVolumeName   = "plugin-bundle"
+	PluginRegistryVolumeName = "plugin-v2-registry"
+	LoaderInitContainerName  = "plugin-v2-loader"
 
 	EnvLoaderBundleURL    = "PLUGIN_BUNDLE_URL"
 	EnvLoaderBundleSHA256 = "PLUGIN_BUNDLE_SHA256"

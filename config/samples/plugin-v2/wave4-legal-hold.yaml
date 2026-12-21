@@ -10,11 +10,10 @@ spec:
   runtime: native
   image: mattermost/plugin-legal-hold@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
   permissionsSha256: "5555555555555555555555555555555555555555555555555555555555555555"
-  acknowledgedCapabilities:
-    - db:compliance_views
+  privilegedApproved: true
   replicas: 1
   database:
-    tier: compliance_views
+    tier: privileged
     poolerMode: direct
     maxOpenConns: 8
     provisioner:
