@@ -40,8 +40,13 @@ type corePluginEntry struct {
 	ConsentApproved     bool                        `yaml:"consent_approved,omitempty"`
 	LegacySharedDBOptIn bool                        `yaml:"legacy_shared_db_opt_in,omitempty"`
 	Privileged          bool                        `yaml:"privileged,omitempty"`
-	PrivilegedApproved  bool                        `yaml:"privileged_approved,omitempty"`
-	ManagedBy           string                      `yaml:"managed_by,omitempty"`
+	PrivilegedApproved       bool                        `yaml:"privileged_approved,omitempty"`
+	ManagedBy                string                      `yaml:"managed_by,omitempty"`
+	Scopes                   []string                    `yaml:"scopes,omitempty"`
+	AllowedFilestorePrefixes []string                    `yaml:"allowed_filestore_prefixes,omitempty"`
+	QPSLimit                 int                         `yaml:"qps_limit,omitempty"`
+	Hooks                    []string                    `yaml:"hooks,omitempty"`
+	DeclaredSecretKeys       []string                    `yaml:"declared_secret_keys,omitempty"`
 }
 
 type coreStaticYAMLFile struct {
@@ -57,8 +62,9 @@ func TestCoreAndSDKContractConstants(t *testing.T) {
 	assert.Equal(t, mmv2alpha1.PluginRuntime("runner"), mmv2alpha1.PluginRuntimeRunner)
 	assert.Equal(t, mmv2alpha1.PluginRuntime("native"), mmv2alpha1.PluginRuntimeNative)
 
-	// SDK sdk/run.go mode constants.
-	assert.Equal(t, "uds", PluginModeUDS)
+	// SDK sdk/run.go mode constants (canonical "local" + "mtls").
+	assert.Equal(t, "local", PluginModeLocal)
+	assert.Equal(t, "local", PluginModeUDS)
 	assert.Equal(t, "mtls", PluginModeMTLS)
 
 	// SDK sdk/run.go and cmd/plugin-runner/main.go environment variable names.

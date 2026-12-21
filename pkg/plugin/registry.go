@@ -47,6 +47,11 @@ type RegistryEntry struct {
 	Privileged                         bool                            `json:"privileged,omitempty"`
 	PrivilegedApproved                 bool                            `json:"privileged_approved,omitempty"`
 	ManagedBy                          string                          `json:"managed_by,omitempty"`
+	Scopes                             []string                        `json:"scopes,omitempty"`
+	AllowedFilestorePrefixes           []string                        `json:"allowed_filestore_prefixes,omitempty"`
+	QPSLimit                           int                             `json:"qps_limit,omitempty"`
+	Hooks                              []string                        `json:"hooks,omitempty"`
+	DeclaredSecretKeys                 []string                        `json:"declared_secret_keys,omitempty"`
 	SkipDeactivateOnPlacementMigration bool                            `json:"skip_deactivate_on_placement_migration,omitempty"`
 }
 

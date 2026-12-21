@@ -63,9 +63,10 @@ const (
 	EnvPluginBundleDir           = "MM_PLUGIN_BUNDLE_DIR"
 	EnvPluginV1Supervise         = "MM_PLUGIN_V1_SUPERVISE"
 
-	// Normative MM_PLUGIN_MODE values matching Core SDK sdk.ModeUDS / sdk.ModeMTLS.
-	PluginModeUDS  = "uds"
-	PluginModeMTLS = "mtls"
+	// Normative MM_PLUGIN_MODE values matching Core SDK sdk.ModeLocal / sdk.ModeMTLS.
+	PluginModeLocal = "local"
+	PluginModeUDS   = PluginModeLocal
+	PluginModeMTLS  = "mtls"
 
 	// Standard labels for plugin-owned Kubernetes resources.
 	LabelAppName      = "app.kubernetes.io/name"
