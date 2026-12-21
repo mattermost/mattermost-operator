@@ -1,0 +1,22 @@
+apiVersion: installation.mattermost.com/v2alpha1
+kind: MattermostPlugin
+metadata:
+  name: github-plugin
+spec:
+  pluginID: github
+  mattermostRef:
+    name: mm-example
+  placement: remote
+  runtime: runner
+  image: mattermost/plugin-runner:v10.0.0
+  replicas: 2
+  maxReplicas: 4
+  staticFilters:
+    MessageWillBePosted:
+      messageContains:
+        - "github.com/"
+  database:
+    tier: none
+  tls:
+    mode: operator-ca
+    rotateBeforeDays: 30

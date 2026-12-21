@@ -5,12 +5,14 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/go-logr/logr"
 	blubr "github.com/mattermost/blubr"
 	"github.com/mattermost/mattermost-operator/controllers/mattermost/clusterinstallation"
 	"github.com/mattermost/mattermost-operator/controllers/mattermost/mattermost"
+	"github.com/mattermost/mattermost-operator/controllers/mattermost/mattermostplugin"
 	"github.com/mattermost/mattermost-operator/controllers/mattermost/mattermostrestoredb"
 	mysqlv1alpha1 "github.com/mattermost/mattermost-operator/pkg/database/mysql_operator/v1alpha1"
 	"github.com/mattermost/mattermost-operator/pkg/resources"
@@ -22,11 +24,13 @@ import (
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	_ "k8s.io/client-go/plugin/pkg/client/auth/gcp"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/cache"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
 	mattermostcomv1alpha1 "github.com/mattermost/mattermost-operator/apis/mattermost/v1alpha1"
 	mmv1beta "github.com/mattermost/mattermost-operator/apis/mattermost/v1beta1"
+	mmv2alpha1 "github.com/mattermost/mattermost-operator/apis/mattermost/v2alpha1"
 	// +kubebuilder:scaffold:imports
 )
 
@@ -48,6 +52,7 @@ func init() {
 
 	utilruntime.Must(mattermostcomv1alpha1.AddToScheme(scheme))
 	utilruntime.Must(mmv1beta.AddToScheme(scheme))
+	utilruntime.Must(mmv2alpha1.AddToScheme(scheme))
 	// +kubebuilder:scaffold:scheme
 
 	utilruntime.Must(v1beta1Minio.AddToScheme(scheme))
@@ -55,15 +60,25 @@ func init() {
 }
 
 type Config struct {
-	MaxReconcilingInstallations int           `envconfig:"default=20"`
-	RequeueOnLimitDelay         time.Duration `envconfig:"default=20s"`
-	MaxReconcileConcurrency     int           `envconfig:"default=1"`
+	MaxReconcilingInstallations   int           `envconfig:"default=20"`
+	RequeueOnLimitDelay           time.Duration `envconfig:"default=20s"`
+	MaxReconcileConcurrency       int           `envconfig:"default=1"`
+	MaxPluginReconcileConcurrency int           `envconfig:"default=8"`
+	WatchNamespaces               string        `envconfig:"optional"`
+	AllowConsoleInstalls          bool          `envconfig:"default=true"`
+	CoreDesiredStateURL           string        `envconfig:"optional"`
+	DefaultLoaderImage            string        `envconfig:"default=mattermost/plugin-v2-loader:latest"`
+	DefaultRunnerImage            string        `envconfig:"default=mattermost/plugin-runner:latest"`
+	MaxReplicasCap                int32         `envconfig:"default=0"`
+	AllowedImageRegistries        []string      `envconfig:"optional"`
 }
 
 func (c Config) String() string {
 	return fmt.Sprintf(
-		"MaxReconcilingInstallations=%d RequeueOnLimitDelay=%s MaxReconcileConcurrency=%d",
+		"MaxReconcilingInstallations=%d RequeueOnLimitDelay=%s MaxReconcileConcurrency=%d MaxPluginReconcileConcurrency=%d WatchNamespaces=%q AllowConsoleInstalls=%t DefaultLoaderImage=%s MaxReplicasCap=%d",
 		c.MaxReconcilingInstallations, c.RequeueOnLimitDelay, c.MaxReconcileConcurrency,
+		c.MaxPluginReconcileConcurrency, c.WatchNamespaces,
+		c.AllowConsoleInstalls, c.DefaultLoaderImage, c.MaxReplicasCap,
 	)
 }
 
@@ -98,8 +113,22 @@ func main() {
 	}
 	logger.Info("Loaded Operator env config", "config", config.String())
 
+	cacheOpts := cache.Options{
+		DefaultTransform: cache.TransformStripManagedFields(),
+	}
+	namespaces := map[string]cache.Config{}
+	for _, ns := range strings.Split(config.WatchNamespaces, ",") {
+		if ns = strings.TrimSpace(ns); ns != "" {
+			namespaces[ns] = cache.Config{}
+		}
+	}
+	if len(namespaces) > 0 {
+		cacheOpts.DefaultNamespaces = namespaces
+	}
+
 	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
 		Scheme: scheme,
+		Cache:  cacheOpts,
 		Metrics: metricsserver.Options{
 			BindAddress: metricsAddr,
 		},
@@ -140,6 +169,33 @@ func main() {
 	).
 		SetupWithManager(mgr, config.MaxReconcileConcurrency); err != nil {
 		logger.Error(err, "Unable to create controller", "controller", "Mattermost")
+		os.Exit(1)
+	}
+	pluginReconciler := mattermostplugin.NewMattermostPluginReconciler(mgr)
+	pluginReconciler.DefaultLoaderImage = config.DefaultLoaderImage
+	pluginReconciler.DefaultRunnerImage = config.DefaultRunnerImage
+	pluginReconciler.MaxConcurrentReconciles = config.MaxPluginReconcileConcurrency
+	if err = pluginReconciler.SetupWithManager(mgr); err != nil {
+		logger.Error(err, "Unable to create controller", "controller", "MattermostPlugin")
+		os.Exit(1)
+	}
+
+	syncerCfg := mmv2alpha1.DesiredStateSyncerConfig{
+		AllowConsoleInstalls:   config.AllowConsoleInstalls,
+		CoreDesiredStateURL:    config.CoreDesiredStateURL,
+		DefaultLoaderImage:     config.DefaultLoaderImage,
+		DefaultRunnerImage:     config.DefaultRunnerImage,
+		MaxReplicasCap:         config.MaxReplicasCap,
+		AllowedImageRegistries: config.AllowedImageRegistries,
+	}
+	syncer := mattermostplugin.NewDesiredStateSyncer(
+		mgr.GetClient(),
+		ctrl.Log.WithName("controllers").WithName("DesiredStateSyncer"),
+		syncerCfg,
+	)
+	syncer.MaxConcurrentSyncs = config.MaxPluginReconcileConcurrency
+	if err = mgr.Add(syncer); err != nil {
+		logger.Error(err, "Unable to register DesiredStateSyncer")
 		os.Exit(1)
 	}
 

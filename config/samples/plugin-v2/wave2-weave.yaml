@@ -1,0 +1,31 @@
+apiVersion: installation.mattermost.com/v2alpha1
+kind: MattermostPlugin
+metadata:
+  name: wave2-weave
+spec:
+  pluginID: com.mattermost.weave
+  mattermostRef:
+    name: mm-example
+  placement: remote
+  runtime: native
+  image: mattermost/plugin-weave@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+  permissionsSha256: "2222222222222222222222222222222222222222222222222222222222222222"
+  replicas: 2
+  autoscaling:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 6
+  onInstall:
+    enabled: true
+    revision: "2.0.0"
+  secretRefs:
+    - name: weave-master-encryption-key
+  database:
+    tier: own_tables
+    poolerMode: transaction
+    maxOpenConns: 24
+    provisioner:
+      image: mattermost/plugin-db-provisioner:v2.0.0
+      coreDBSecretName: mm-example-db
+  tls:
+    mode: operator-ca

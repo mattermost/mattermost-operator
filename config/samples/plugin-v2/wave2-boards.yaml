@@ -1,0 +1,25 @@
+apiVersion: installation.mattermost.com/v2alpha1
+kind: MattermostPlugin
+metadata:
+  name: wave2-boards
+spec:
+  pluginID: com.mattermost.boardsv2
+  mattermostRef:
+    name: mm-example
+  placement: remote
+  runtime: native
+  image: mattermost/plugin-boards@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+  permissionsSha256: "3333333333333333333333333333333333333333333333333333333333333333"
+  replicas: 2
+  hasClosedGuard: true
+  cutover:
+    enabled: true
+  database:
+    tier: own_tables
+    poolerMode: transaction
+    maxOpenConns: 16
+    provisioner:
+      image: mattermost/plugin-db-provisioner:v2.0.0
+      coreDBSecretName: mm-example-db
+  tls:
+    mode: operator-ca
