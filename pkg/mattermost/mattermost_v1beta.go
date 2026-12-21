@@ -647,6 +647,11 @@ func mattermostRolePermissions() []rbacv1.PolicyRule {
 			Resources:     []string{"jobs"},
 			ResourceNames: []string{SetupJobName},
 		},
+		{
+			Verbs:     []string{"get", "list", "watch"},
+			APIGroups: []string{"discovery.k8s.io"},
+			Resources: []string{"endpointslices"},
+		},
 	}
 }
 

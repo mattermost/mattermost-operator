@@ -194,6 +194,11 @@ func TestCheckMattermost(t *testing.T) {
 		assert.Equal(t, original.GetName(), found.GetName())
 		assert.Equal(t, original.GetNamespace(), found.GetNamespace())
 		assert.Equal(t, original.Rules, found.Rules)
+		assert.Contains(t, found.Rules, rbacv1.PolicyRule{
+			Verbs:     []string{"get", "list", "watch"},
+			APIGroups: []string{"discovery.k8s.io"},
+			Resources: []string{"endpointslices"},
+		})
 	})
 
 	t.Run("role binding", func(t *testing.T) {
