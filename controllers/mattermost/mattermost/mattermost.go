@@ -76,6 +76,17 @@ func (r *MattermostReconciler) checkMattermostPodDisruptionBudget(
 	reqLogger logr.Logger,
 ) error {
 	desired := mattermostApp.GeneratePodDisruptionBudgetV1Beta(mattermost)
+	if desired != nil {
+		overlapping, err := r.findOverlappingPodDisruptionBudget(mattermost)
+		if err != nil {
+			return errors.Wrap(err, "failed to list existing PodDisruptionBudgets")
+		}
+		// Kubernetes refuses to evict pods selected by more than one PDB, which blocks node drains.
+		if overlapping != "" {
+			reqLogger.Info("Not managing a PodDisruptionBudget; another one already selects this workload", "existingPDB", overlapping)
+			desired = nil
+		}
+	}
 	key := types.NamespacedName{Name: mattermost.Name, Namespace: mattermost.Namespace}
 
 	current := &policyv1.PodDisruptionBudget{}
@@ -85,14 +96,6 @@ func (r *MattermostReconciler) checkMattermostPodDisruptionBudget(
 			return errors.Wrap(err, "failed to check existing PodDisruptionBudget")
 		}
 		if desired == nil {
-			return nil
-		}
-		existingPDB, err := r.findOverlappingPodDisruptionBudget(mattermost)
-		if err != nil {
-			return errors.Wrap(err, "failed to list existing PodDisruptionBudgets")
-		}
-		if existingPDB != "" {
-			reqLogger.Info("Skipping PodDisruptionBudget creation; another PodDisruptionBudget already selects this workload", "existingPDB", existingPDB)
 			return nil
 		}
 		return r.Resources.Create(mattermost, desired, reqLogger)
@@ -105,12 +108,14 @@ func (r *MattermostReconciler) checkMattermostPodDisruptionBudget(
 
 	if desired == nil {
 		reqLogger.Info("Deleting PodDisruptionBudget")
-		return r.Client.Delete(context.TODO(), current)
+		return k8sClient.IgnoreNotFound(r.Client.Delete(context.TODO(), current))
 	}
 
 	return r.Resources.Update(mattermost, current, desired, reqLogger)
 }
 
+// findOverlappingPodDisruptionBudget returns the name of a PodDisruptionBudget not controlled
+// by this Mattermost that selects its pods, or an empty string if there is none.
 func (r *MattermostReconciler) findOverlappingPodDisruptionBudget(mattermost *mmv1beta.Mattermost) (string, error) {
 	pdbList := &policyv1.PodDisruptionBudgetList{}
 	if err := r.Client.List(context.TODO(), pdbList, k8sClient.InNamespace(mattermost.Namespace)); err != nil {

@@ -114,8 +114,8 @@ type MattermostSpec struct {
 	// +optional
 	Scheduling Scheduling `json:"scheduling,omitempty"`
 	// PodDisruptionBudget defines configuration for the Mattermost PodDisruptionBudget.
-	// Created by default with maxUnavailable: 1 when replicas > 1, unless another
-	// PodDisruptionBudget in the namespace already selects this workload.
+	// Created by default with maxUnavailable: 1 when replicas > 1. Not created, and
+	// removed if it exists, while another PodDisruptionBudget selects this workload.
 	// +optional
 	PodDisruptionBudget *PodDisruptionBudget `json:"podDisruptionBudget,omitempty"`
 	// Probes defines configuration of liveness and readiness probe for Mattermost pods.
@@ -253,8 +253,8 @@ type Scheduling struct {
 // PodDisruptionBudget defines configuration for the PodDisruptionBudget of Mattermost pods.
 type PodDisruptionBudget struct {
 	// Enabled controls whether a PodDisruptionBudget is created when replicas > 1.
-	// Defaults to true when replicas > 1. Creation is skipped if another
-	// PodDisruptionBudget in the namespace already selects this workload.
+	// Defaults to true when replicas > 1. Has no effect while another
+	// PodDisruptionBudget in the namespace selects this workload.
 	// +optional
 	Enabled *bool `json:"enabled,omitempty"`
 	// MinAvailable specifies the minimum number or percentage of pods that must be available.

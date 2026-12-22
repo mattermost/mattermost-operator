@@ -782,14 +782,14 @@ spec:
               podDisruptionBudget:
                 description: |-
                   PodDisruptionBudget defines configuration for the Mattermost PodDisruptionBudget.
-                  Created by default with maxUnavailable: 1 when replicas > 1, unless another
-                  PodDisruptionBudget in the namespace already selects this workload.
+                  Created by default with maxUnavailable: 1 when replicas > 1. Not created, and
+                  removed if it exists, while another PodDisruptionBudget selects this workload.
                 properties:
                   enabled:
                     description: |-
                       Enabled controls whether a PodDisruptionBudget is created when replicas > 1.
-                      Defaults to true when replicas > 1. Creation is skipped if another
-                      PodDisruptionBudget in the namespace already selects this workload.
+                      Defaults to true when replicas > 1. Has no effect while another
+                      PodDisruptionBudget in the namespace selects this workload.
                     type: boolean
                   maxUnavailable:
                     anyOf:

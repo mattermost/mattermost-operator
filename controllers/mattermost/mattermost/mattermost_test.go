@@ -1836,6 +1836,56 @@ func TestCheckMattermostPodDisruptionBudgetOwnership(t *testing.T) {
 		assert.Nil(t, pdb.Spec.MinAvailable)
 	})
 
+	t.Run("deletes owned PodDisruptionBudget while another one selects this workload, then re-creates it", func(t *testing.T) {
+		logger, c, reconciler := setupTestDeps(t)
+		mm := newMM(3)
+		require.NoError(t, reconciler.checkMattermostPodDisruptionBudget(mm, logger))
+		_, err := getPDB(t, c)
+		require.NoError(t, err)
+
+		maxUnavailable := intstr.FromInt32(2)
+		external := &policyv1.PodDisruptionBudget{
+			ObjectMeta: metav1.ObjectMeta{Name: "mattermost-pdb", Namespace: "tenant"},
+			Spec: policyv1.PodDisruptionBudgetSpec{
+				MaxUnavailable: &maxUnavailable,
+				Selector:       &metav1.LabelSelector{MatchLabels: mmv1beta.MattermostSelectorLabels(mm.Name)},
+			},
+		}
+		require.NoError(t, c.Create(context.TODO(), external))
+		require.NoError(t, reconciler.checkMattermostPodDisruptionBudget(mm, logger))
+
+		_, err = getPDB(t, c)
+		assert.True(t, k8sErrors.IsNotFound(err))
+		kept := &policyv1.PodDisruptionBudget{}
+		require.NoError(t, c.Get(context.TODO(), client.ObjectKeyFromObject(external), kept))
+		assert.Equal(t, external.Spec, kept.Spec)
+
+		require.NoError(t, c.Delete(context.TODO(), external))
+		require.NoError(t, reconciler.checkMattermostPodDisruptionBudget(mm, logger))
+
+		pdb, err := getPDB(t, c)
+		require.NoError(t, err)
+		assert.True(t, metav1.IsControlledBy(pdb, mm))
+		assert.Equal(t, int32(1), pdb.Spec.MaxUnavailable.IntVal)
+	})
+
+	t.Run("keeps owned PodDisruptionBudget when another one selects a different workload", func(t *testing.T) {
+		logger, c, reconciler := setupTestDeps(t)
+		mm := newMM(3)
+		require.NoError(t, reconciler.checkMattermostPodDisruptionBudget(mm, logger))
+		require.NoError(t, c.Create(context.TODO(), &policyv1.PodDisruptionBudget{
+			ObjectMeta: metav1.ObjectMeta{Name: "other-pdb", Namespace: "tenant"},
+			Spec: policyv1.PodDisruptionBudgetSpec{
+				Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "other"}},
+			},
+		}))
+
+		require.NoError(t, reconciler.checkMattermostPodDisruptionBudget(mm, logger))
+
+		_, err := getPDB(t, c)
+		require.NoError(t, err)
+	})
+
 	t.Run("matches other PodDisruptionBudgets against the effective pod labels", func(t *testing.T) {
 		for _, tc := range []struct {
 			name        string

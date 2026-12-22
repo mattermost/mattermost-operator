@@ -329,7 +329,7 @@ _Appears in:_
 | `fileStore` _[FileStore](#filestore)_ |  |  |  |
 | `elasticSearch` _[ElasticSearch](#elasticsearch)_ |  |  |  |
 | `scheduling` _[Scheduling](#scheduling)_ | Scheduling defines the configuration related to scheduling of the Mattermost pods<br />as well as resource constraints. These settings generally don't need to be changed. |  | Optional: \{\} <br /> |
-| `podDisruptionBudget` _[PodDisruptionBudget](#poddisruptionbudget)_ | PodDisruptionBudget defines configuration for the Mattermost PodDisruptionBudget.<br />Created by default with maxUnavailable: 1 when replicas > 1, unless another<br />PodDisruptionBudget in the namespace already selects this workload. |  | Optional: \{\} <br /> |
+| `podDisruptionBudget` _[PodDisruptionBudget](#poddisruptionbudget)_ | PodDisruptionBudget defines configuration for the Mattermost PodDisruptionBudget.<br />Created by default with maxUnavailable: 1 when replicas > 1. Not created, and<br />removed if it exists, while another PodDisruptionBudget selects this workload. |  | Optional: \{\} <br /> |
 | `probes` _[Probes](#probes)_ | Probes defines configuration of liveness and readiness probe for Mattermost pods.<br />These settings generally don't need to be changed. |  | Optional: \{\} <br /> |
 | `podTemplate` _[PodTemplate](#podtemplate)_ | PodTemplate defines configuration for the template for Mattermost pods. |  | Optional: \{\} <br /> |
 | `deploymentTemplate` _[DeploymentTemplate](#deploymenttemplate)_ | DeploymentTemplate defines configuration for the template for Mattermost deployment. |  | Optional: \{\} <br /> |
@@ -432,7 +432,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `enabled` _boolean_ | Enabled controls whether a PodDisruptionBudget is created when replicas > 1.<br />Defaults to true when replicas > 1. Creation is skipped if another<br />PodDisruptionBudget in the namespace already selects this workload. |  | Optional: \{\} <br /> |
+| `enabled` _boolean_ | Enabled controls whether a PodDisruptionBudget is created when replicas > 1.<br />Defaults to true when replicas > 1. Has no effect while another<br />PodDisruptionBudget in the namespace selects this workload. |  | Optional: \{\} <br /> |
 | `minAvailable` _[IntOrString](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.33/#intorstring-intstr-util)_ | MinAvailable specifies the minimum number or percentage of pods that must be available.<br />Mutually exclusive with maxUnavailable. |  | Optional: \{\} <br /> |
 | `maxUnavailable` _[IntOrString](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.33/#intorstring-intstr-util)_ | MaxUnavailable specifies the maximum number or percentage of pods that can be unavailable.<br />Mutually exclusive with minAvailable.<br />Defaults to 1 when neither minAvailable nor maxUnavailable is set. |  | Optional: \{\} <br /> |
 
