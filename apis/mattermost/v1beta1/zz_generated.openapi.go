@@ -284,7 +284,7 @@ func schema_mattermost_operator_apis_mattermost_v1beta1_MattermostSpec(ref commo
 					},
 					"podDisruptionBudget": {
 						SchemaProps: spec.SchemaProps{
-							Description: "PodDisruptionBudget defines configuration for the Mattermost PodDisruptionBudget. Created by default with minAvailable: 1 when replicas > 1.",
+							Description: "PodDisruptionBudget defines configuration for the Mattermost PodDisruptionBudget. Created by default with maxUnavailable: 1 when replicas > 1, unless another PodDisruptionBudget in the namespace already selects this workload.",
 							Ref:         ref("github.com/mattermost/mattermost-operator/apis/mattermost/v1beta1.PodDisruptionBudget"),
 						},
 					},

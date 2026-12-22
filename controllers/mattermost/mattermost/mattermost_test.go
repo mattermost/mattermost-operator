@@ -36,6 +36,7 @@ import (
 	"k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
 
 func TestCheckMattermost(t *testing.T) {
@@ -1834,4 +1835,67 @@ func TestCheckMattermostPodDisruptionBudgetOwnership(t *testing.T) {
 		assert.Equal(t, int32(1), pdb.Spec.MaxUnavailable.IntVal)
 		assert.Nil(t, pdb.Spec.MinAvailable)
 	})
+
+	t.Run("matches other PodDisruptionBudgets against the effective pod labels", func(t *testing.T) {
+		for _, tc := range []struct {
+			name        string
+			requirement metav1.LabelSelectorRequirement
+			wantCreated bool
+		}{
+			{
+				name:        "selector matches an extra pod label",
+				requirement: metav1.LabelSelectorRequirement{Key: "tier", Operator: metav1.LabelSelectorOpIn, Values: []string{"frontend"}},
+			},
+			{
+				name:        "selector excludes an extra pod label",
+				requirement: metav1.LabelSelectorRequirement{Key: "tier", Operator: metav1.LabelSelectorOpDoesNotExist},
+				wantCreated: true,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				logger, c, reconciler := setupTestDeps(t)
+				mm := newMM(3)
+				mm.Spec.ResourceLabels = map[string]string{"team": "a"}
+				mm.Spec.PodTemplate = &mmv1beta.PodTemplate{ExtraLabels: map[string]string{"tier": "frontend"}}
+				require.NoError(t, c.Create(context.TODO(), &policyv1.PodDisruptionBudget{
+					ObjectMeta: metav1.ObjectMeta{Name: "other-pdb", Namespace: "tenant"},
+					Spec: policyv1.PodDisruptionBudgetSpec{
+						Selector: &metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{tc.requirement}},
+					},
+				}))
+
+				require.NoError(t, reconciler.checkMattermostPodDisruptionBudget(mm, logger))
+
+				_, err := getPDB(t, c)
+				if tc.wantCreated {
+					require.NoError(t, err)
+				} else {
+					assert.True(t, k8sErrors.IsNotFound(err))
+				}
+				assert.NotContains(t, mm.Spec.ResourceLabels, "tier")
+			})
+		}
+	})
+}
+
+func TestMattermostsInNamespace(t *testing.T) {
+	_, c, reconciler := setupTestDeps(t)
+	for _, key := range []types.NamespacedName{
+		{Namespace: "tenant", Name: "one"},
+		{Namespace: "tenant", Name: "two"},
+		{Namespace: "other", Name: "three"},
+	} {
+		require.NoError(t, c.Create(context.TODO(), &mmv1beta.Mattermost{
+			ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: key.Namespace},
+		}))
+	}
+
+	requests := reconciler.mattermostsInNamespace(context.TODO(), &policyv1.PodDisruptionBudget{
+		ObjectMeta: metav1.ObjectMeta{Name: "foreign", Namespace: "tenant"},
+	})
+
+	assert.ElementsMatch(t, []reconcile.Request{
+		{NamespacedName: types.NamespacedName{Namespace: "tenant", Name: "one"}},
+		{NamespacedName: types.NamespacedName{Namespace: "tenant", Name: "two"}},
+	}, requests)
 }

@@ -117,7 +117,8 @@ func (r *MattermostReconciler) findOverlappingPodDisruptionBudget(mattermost *mm
 		return "", err
 	}
 
-	podLabels := labels.Set(mattermost.MattermostLabels(mattermost.Name))
+	// MattermostPodLabels writes into Spec.ResourceLabels, so call it on a copy.
+	podLabels := labels.Set(mattermost.DeepCopy().MattermostPodLabels(mattermost.Name))
 	for i := range pdbList.Items {
 		pdb := &pdbList.Items[i]
 		if metav1.IsControlledBy(pdb, mattermost) {
