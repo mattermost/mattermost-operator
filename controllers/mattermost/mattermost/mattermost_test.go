@@ -1792,4 +1792,46 @@ func TestCheckMattermostPodDisruptionBudgetOwnership(t *testing.T) {
 		_, err := getPDB(t, c)
 		require.NoError(t, err)
 	})
+
+	t.Run("skips creation when another PodDisruptionBudget already selects this workload", func(t *testing.T) {
+		logger, c, reconciler := setupTestDeps(t)
+		mm := newMM(3)
+		maxUnavailable := intstr.FromInt32(1)
+		existing := &policyv1.PodDisruptionBudget{
+			ObjectMeta: metav1.ObjectMeta{Name: "mattermost-pdb", Namespace: "tenant"},
+			Spec: policyv1.PodDisruptionBudgetSpec{
+				MaxUnavailable: &maxUnavailable,
+				Selector:       &metav1.LabelSelector{MatchLabels: mmv1beta.MattermostSelectorLabels(mm.Name)},
+			},
+		}
+		require.NoError(t, c.Create(context.TODO(), existing))
+
+		require.NoError(t, reconciler.checkMattermostPodDisruptionBudget(mm, logger))
+
+		_, err := getPDB(t, c)
+		assert.True(t, k8sErrors.IsNotFound(err))
+	})
+
+	t.Run("creates PodDisruptionBudget when another PDB in the namespace selects a different workload", func(t *testing.T) {
+		logger, c, reconciler := setupTestDeps(t)
+		mm := newMM(3)
+		maxUnavailable := intstr.FromInt32(1)
+		unrelated := &policyv1.PodDisruptionBudget{
+			ObjectMeta: metav1.ObjectMeta{Name: "other-pdb", Namespace: "tenant"},
+			Spec: policyv1.PodDisruptionBudgetSpec{
+				MaxUnavailable: &maxUnavailable,
+				Selector:       &metav1.LabelSelector{MatchLabels: map[string]string{"app": "other"}},
+			},
+		}
+		require.NoError(t, c.Create(context.TODO(), unrelated))
+
+		require.NoError(t, reconciler.checkMattermostPodDisruptionBudget(mm, logger))
+
+		pdb, err := getPDB(t, c)
+		require.NoError(t, err)
+		assert.True(t, metav1.IsControlledBy(pdb, mm))
+		require.NotNil(t, pdb.Spec.MaxUnavailable)
+		assert.Equal(t, int32(1), pdb.Spec.MaxUnavailable.IntVal)
+		assert.Nil(t, pdb.Spec.MinAvailable)
+	})
 }

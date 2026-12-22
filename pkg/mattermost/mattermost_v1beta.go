@@ -607,8 +607,8 @@ func GeneratePodDisruptionBudgetV1Beta(mattermost *mmv1beta.Mattermost) *policyv
 		maxUnavailable = mattermost.Spec.PodDisruptionBudget.MaxUnavailable
 	}
 	if minAvailable == nil && maxUnavailable == nil {
-		defaultMin := intstr.FromInt32(1)
-		minAvailable = &defaultMin
+		defaultMax := intstr.FromInt32(1)
+		maxUnavailable = &defaultMax
 	}
 
 	return &policyv1.PodDisruptionBudget{

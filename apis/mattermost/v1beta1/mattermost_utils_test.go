@@ -67,6 +67,7 @@ func TestMattermost_SetDefaults(t *testing.T) {
 	t.Run("podDisruptionBudget bounds", func(t *testing.T) {
 		one := intstr.FromInt32(1)
 		quarter := intstr.FromString("25%")
+		disabled := false
 		for _, tc := range []struct {
 			name    string
 			pdb     *PodDisruptionBudget
@@ -76,6 +77,7 @@ func TestMattermost_SetDefaults(t *testing.T) {
 			{name: "only minAvailable", pdb: &PodDisruptionBudget{MinAvailable: &one}},
 			{name: "only maxUnavailable", pdb: &PodDisruptionBudget{MaxUnavailable: &quarter}},
 			{name: "both set", pdb: &PodDisruptionBudget{MinAvailable: &one, MaxUnavailable: &quarter}, wantErr: true},
+			{name: "disabled with both set", pdb: &PodDisruptionBudget{Enabled: &disabled, MinAvailable: &one, MaxUnavailable: &quarter}},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				mm := &Mattermost{Spec: MattermostSpec{

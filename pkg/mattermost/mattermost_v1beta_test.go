@@ -1465,16 +1465,16 @@ func TestGeneratePodDisruptionBudget_V1Beta(t *testing.T) {
 		assert.Nil(t, GeneratePodDisruptionBudgetV1Beta(mm))
 	})
 
-	t.Run("created with minAvailable 1 when replicas > 1", func(t *testing.T) {
+	t.Run("created with maxUnavailable 1 when replicas > 1", func(t *testing.T) {
 		mm := &mmv1beta.Mattermost{
 			ObjectMeta: metav1.ObjectMeta{Name: "test-mm", Namespace: "default"},
 			Spec:       mmv1beta.MattermostSpec{Replicas: &two},
 		}
 		pdb := GeneratePodDisruptionBudgetV1Beta(mm)
 		require.NotNil(t, pdb)
-		require.NotNil(t, pdb.Spec.MinAvailable)
-		assert.Equal(t, int32(1), pdb.Spec.MinAvailable.IntVal)
-		assert.Nil(t, pdb.Spec.MaxUnavailable)
+		require.NotNil(t, pdb.Spec.MaxUnavailable)
+		assert.Equal(t, int32(1), pdb.Spec.MaxUnavailable.IntVal)
+		assert.Nil(t, pdb.Spec.MinAvailable)
 		assert.Equal(t, mmv1beta.MattermostSelectorLabels("test-mm"), pdb.Spec.Selector.MatchLabels)
 	})
 

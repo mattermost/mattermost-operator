@@ -19,6 +19,7 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	k8sErrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/types"
 	k8sClient "sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -86,6 +87,14 @@ func (r *MattermostReconciler) checkMattermostPodDisruptionBudget(
 		if desired == nil {
 			return nil
 		}
+		existingPDB, err := r.findOverlappingPodDisruptionBudget(mattermost)
+		if err != nil {
+			return errors.Wrap(err, "failed to list existing PodDisruptionBudgets")
+		}
+		if existingPDB != "" {
+			reqLogger.Info("Skipping PodDisruptionBudget creation; another PodDisruptionBudget already selects this workload", "existingPDB", existingPDB)
+			return nil
+		}
 		return r.Resources.Create(mattermost, desired, reqLogger)
 	}
 
@@ -100,6 +109,29 @@ func (r *MattermostReconciler) checkMattermostPodDisruptionBudget(
 	}
 
 	return r.Resources.Update(mattermost, current, desired, reqLogger)
+}
+
+func (r *MattermostReconciler) findOverlappingPodDisruptionBudget(mattermost *mmv1beta.Mattermost) (string, error) {
+	pdbList := &policyv1.PodDisruptionBudgetList{}
+	if err := r.Client.List(context.TODO(), pdbList, k8sClient.InNamespace(mattermost.Namespace)); err != nil {
+		return "", err
+	}
+
+	podLabels := labels.Set(mattermost.MattermostLabels(mattermost.Name))
+	for i := range pdbList.Items {
+		pdb := &pdbList.Items[i]
+		if metav1.IsControlledBy(pdb, mattermost) {
+			continue
+		}
+		selector, err := metav1.LabelSelectorAsSelector(pdb.Spec.Selector)
+		if err != nil {
+			continue
+		}
+		if selector.Matches(podLabels) {
+			return pdb.Name, nil
+		}
+	}
+	return "", nil
 }
 
 func (r *MattermostReconciler) checkLicence(mattermost *mmv1beta.Mattermost) error {
