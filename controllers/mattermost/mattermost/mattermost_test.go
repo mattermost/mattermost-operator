@@ -35,6 +35,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
@@ -1732,9 +1733,21 @@ func TestCheckMattermostPodDisruptionBudgetOwnership(t *testing.T) {
 		return pdb, err
 	}
 
+	createDeployment := func(t *testing.T, c client.Client, mm *mmv1beta.Mattermost) {
+		require.NoError(t, c.Create(context.TODO(), &appsv1.Deployment{
+			ObjectMeta: metav1.ObjectMeta{Name: mm.Name, Namespace: mm.Namespace},
+			Spec: appsv1.DeploymentSpec{
+				Template: corev1.PodTemplateSpec{
+					ObjectMeta: metav1.ObjectMeta{Labels: mm.DeepCopy().MattermostPodLabels(mm.Name)},
+				},
+			},
+		}))
+	}
+
 	t.Run("creates PodDisruptionBudget when replicas > 1", func(t *testing.T) {
 		logger, c, reconciler := setupTestDeps(t)
 		mm := newMM(3)
+		createDeployment(t, c, mm)
 
 		require.NoError(t, reconciler.checkMattermostPodDisruptionBudget(mm, logger))
 
@@ -1746,6 +1759,7 @@ func TestCheckMattermostPodDisruptionBudgetOwnership(t *testing.T) {
 	t.Run("updates owned PodDisruptionBudget", func(t *testing.T) {
 		logger, c, reconciler := setupTestDeps(t)
 		mm := newMM(3)
+		createDeployment(t, c, mm)
 		require.NoError(t, c.Create(context.TODO(), mattermostApp.GeneratePodDisruptionBudgetV1Beta(mm)))
 
 		maxUnavailable := intstr.FromInt32(2)
@@ -1761,6 +1775,7 @@ func TestCheckMattermostPodDisruptionBudgetOwnership(t *testing.T) {
 	t.Run("deletes owned PodDisruptionBudget when replicas drop to 1", func(t *testing.T) {
 		logger, c, reconciler := setupTestDeps(t)
 		mm := newMM(3)
+		createDeployment(t, c, mm)
 		require.NoError(t, c.Create(context.TODO(), mattermostApp.GeneratePodDisruptionBudgetV1Beta(mm)))
 
 		singleReplica := int32(1)
@@ -1774,8 +1789,10 @@ func TestCheckMattermostPodDisruptionBudgetOwnership(t *testing.T) {
 	t.Run("does not update a PodDisruptionBudget it does not control", func(t *testing.T) {
 		logger, c, reconciler := setupTestDeps(t)
 		require.NoError(t, c.Create(context.TODO(), foreignPDB()))
+		mm := newMM(3)
+		createDeployment(t, c, mm)
 
-		require.NoError(t, reconciler.checkMattermostPodDisruptionBudget(newMM(3), logger))
+		require.NoError(t, reconciler.checkMattermostPodDisruptionBudget(mm, logger))
 
 		pdb, err := getPDB(t, c)
 		require.NoError(t, err)
@@ -1797,6 +1814,7 @@ func TestCheckMattermostPodDisruptionBudgetOwnership(t *testing.T) {
 	t.Run("skips creation when another PodDisruptionBudget already selects this workload", func(t *testing.T) {
 		logger, c, reconciler := setupTestDeps(t)
 		mm := newMM(3)
+		createDeployment(t, c, mm)
 		maxUnavailable := intstr.FromInt32(1)
 		existing := &policyv1.PodDisruptionBudget{
 			ObjectMeta: metav1.ObjectMeta{Name: "mattermost-pdb", Namespace: "tenant"},
@@ -1816,6 +1834,7 @@ func TestCheckMattermostPodDisruptionBudgetOwnership(t *testing.T) {
 	t.Run("creates PodDisruptionBudget when another PDB in the namespace selects a different workload", func(t *testing.T) {
 		logger, c, reconciler := setupTestDeps(t)
 		mm := newMM(3)
+		createDeployment(t, c, mm)
 		maxUnavailable := intstr.FromInt32(1)
 		unrelated := &policyv1.PodDisruptionBudget{
 			ObjectMeta: metav1.ObjectMeta{Name: "other-pdb", Namespace: "tenant"},
@@ -1839,6 +1858,7 @@ func TestCheckMattermostPodDisruptionBudgetOwnership(t *testing.T) {
 	t.Run("deletes owned PodDisruptionBudget while another one selects this workload, then re-creates it", func(t *testing.T) {
 		logger, c, reconciler := setupTestDeps(t)
 		mm := newMM(3)
+		createDeployment(t, c, mm)
 		require.NoError(t, reconciler.checkMattermostPodDisruptionBudget(mm, logger))
 		_, err := getPDB(t, c)
 		require.NoError(t, err)
@@ -1872,6 +1892,7 @@ func TestCheckMattermostPodDisruptionBudgetOwnership(t *testing.T) {
 	t.Run("keeps owned PodDisruptionBudget when another one selects a different workload", func(t *testing.T) {
 		logger, c, reconciler := setupTestDeps(t)
 		mm := newMM(3)
+		createDeployment(t, c, mm)
 		require.NoError(t, reconciler.checkMattermostPodDisruptionBudget(mm, logger))
 		require.NoError(t, c.Create(context.TODO(), &policyv1.PodDisruptionBudget{
 			ObjectMeta: metav1.ObjectMeta{Name: "other-pdb", Namespace: "tenant"},
@@ -1907,6 +1928,7 @@ func TestCheckMattermostPodDisruptionBudgetOwnership(t *testing.T) {
 				mm := newMM(3)
 				mm.Spec.ResourceLabels = map[string]string{"team": "a"}
 				mm.Spec.PodTemplate = &mmv1beta.PodTemplate{ExtraLabels: map[string]string{"tier": "frontend"}}
+				createDeployment(t, c, mm)
 				require.NoError(t, c.Create(context.TODO(), &policyv1.PodDisruptionBudget{
 					ObjectMeta: metav1.ObjectMeta{Name: "other-pdb", Namespace: "tenant"},
 					Spec: policyv1.PodDisruptionBudgetSpec{
@@ -1922,9 +1944,92 @@ func TestCheckMattermostPodDisruptionBudgetOwnership(t *testing.T) {
 				} else {
 					assert.True(t, k8sErrors.IsNotFound(err))
 				}
-				assert.NotContains(t, mm.Spec.ResourceLabels, "tier")
 			})
 		}
+	})
+
+	t.Run("does not delete a PodDisruptionBudget that changed owner after the ownership check", func(t *testing.T) {
+		logger, c, reconciler := setupTestDeps(t)
+		mm := newMM(1)
+		require.NoError(t, c.Create(context.TODO(), mattermostApp.GeneratePodDisruptionBudgetV1Beta(newMM(3))))
+
+		withWatch, ok := c.(client.WithWatch)
+		require.True(t, ok)
+		reconciler.Client = interceptor.NewClient(withWatch, interceptor.Funcs{
+			Delete: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+				pdb, err := getPDB(t, cl)
+				require.NoError(t, err)
+				pdb.OwnerReferences = nil
+				require.NoError(t, cl.Update(ctx, pdb))
+				return cl.Delete(ctx, obj, opts...)
+			},
+		})
+
+		err := reconciler.checkMattermostPodDisruptionBudget(mm, logger)
+		assert.True(t, k8sErrors.IsConflict(err))
+
+		_, err = getPDB(t, c)
+		require.NoError(t, err)
+	})
+}
+
+func TestPodDisruptionBudgetFollowsLiveDeploymentLabels(t *testing.T) {
+	replicas := int32(3)
+	newMM := func() *mmv1beta.Mattermost {
+		return &mmv1beta.Mattermost{
+			ObjectMeta: metav1.ObjectMeta{Name: "mattermost", Namespace: "tenant", UID: types.UID("uid-mm")},
+			Spec: mmv1beta.MattermostSpec{
+				Replicas:               &replicas,
+				Image:                  "mattermost/mattermost-enterprise-edition",
+				Version:                operatortest.LatestStableMattermostVersion,
+				UseServiceLoadBalancer: true,
+			},
+		}
+	}
+	tierPDB := func(tier string) *policyv1.PodDisruptionBudget {
+		return &policyv1.PodDisruptionBudget{
+			ObjectMeta: metav1.ObjectMeta{Name: "external-pdb", Namespace: "tenant"},
+			Spec: policyv1.PodDisruptionBudgetSpec{
+				Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"tier": tier}},
+			},
+		}
+	}
+	reconcileMM := func(t *testing.T, r *MattermostReconciler, mm *mmv1beta.Mattermost, logger logr.Logger) reconcileStatus {
+		dbInfo, fsConfig := fixedDBAndFileStoreInfo(t, mm)
+		recStatus, err := r.checkMattermost(mm, dbInfo, fsConfig, &mmv1beta.MattermostStatus{}, logger)
+		require.NoError(t, err)
+		return recStatus
+	}
+	ownedKey := types.NamespacedName{Name: "mattermost", Namespace: "tenant"}
+
+	t.Run("label added by a deployment patch", func(t *testing.T) {
+		logger, c, reconciler := setupTestDeps(t)
+		require.NoError(t, c.Create(context.TODO(), tierPDB("frontend")))
+		mm := newMM()
+		mm.Spec.ResourcePatch = &mmv1beta.ResourcePatch{Deployment: &mmv1beta.Patch{
+			Patch: `[{"op":"add","path":"/spec/template/metadata/labels/tier","value":"frontend"}]`,
+		}}
+
+		reconcileMM(t, reconciler, mm, logger)
+
+		err := c.Get(context.TODO(), ownedKey, &policyv1.PodDisruptionBudget{})
+		assert.True(t, k8sErrors.IsNotFound(err))
+	})
+
+	t.Run("owned PodDisruptionBudget stays while an update job holds back a label change", func(t *testing.T) {
+		logger, c, reconciler := setupTestDeps(t)
+		require.NoError(t, c.Create(context.TODO(), tierPDB("backend")))
+		mm := newMM()
+		mm.Spec.PodTemplate = &mmv1beta.PodTemplate{ExtraLabels: map[string]string{"tier": "frontend"}}
+		reconcileMM(t, reconciler, mm, logger)
+		require.NoError(t, c.Get(context.TODO(), ownedKey, &policyv1.PodDisruptionBudget{}))
+
+		mm.Spec.PodTemplate.ExtraLabels["tier"] = "backend"
+		mm.Spec.Image = "mattermost/new-image"
+		recStatus := reconcileMM(t, reconciler, mm, logger)
+
+		assert.False(t, recStatus.ResourcesReady)
+		require.NoError(t, c.Get(context.TODO(), ownedKey, &policyv1.PodDisruptionBudget{}))
 	})
 }
 

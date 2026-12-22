@@ -63,12 +63,18 @@ func (r *MattermostReconciler) checkMattermost(
 		}
 	}
 
+	recStatus, err := r.checkMattermostDeployment(mattermost, dbInfo, fsConfig, status, reqLogger)
+	if err != nil {
+		return recStatus, err
+	}
+
+	// Runs after the Deployment check because it reads the pod labels from the live Deployment.
 	err = r.checkMattermostPodDisruptionBudget(mattermost, reqLogger)
 	if err != nil {
 		return reconcileStatus{}, err
 	}
 
-	return r.checkMattermostDeployment(mattermost, dbInfo, fsConfig, status, reqLogger)
+	return recStatus, nil
 }
 
 func (r *MattermostReconciler) checkMattermostPodDisruptionBudget(
@@ -79,7 +85,7 @@ func (r *MattermostReconciler) checkMattermostPodDisruptionBudget(
 	if desired != nil {
 		overlapping, err := r.findOverlappingPodDisruptionBudget(mattermost)
 		if err != nil {
-			return errors.Wrap(err, "failed to list existing PodDisruptionBudgets")
+			return errors.Wrap(err, "failed to check for overlapping PodDisruptionBudgets")
 		}
 		// Kubernetes refuses to evict pods selected by more than one PDB, which blocks node drains.
 		if overlapping != "" {
@@ -108,7 +114,11 @@ func (r *MattermostReconciler) checkMattermostPodDisruptionBudget(
 
 	if desired == nil {
 		reqLogger.Info("Deleting PodDisruptionBudget")
-		return k8sClient.IgnoreNotFound(r.Client.Delete(context.TODO(), current))
+		// Fail if the object was replaced or changed owner since the ownership check.
+		return k8sClient.IgnoreNotFound(r.Client.Delete(context.TODO(), current, k8sClient.Preconditions{
+			UID:             &current.UID,
+			ResourceVersion: &current.ResourceVersion,
+		}))
 	}
 
 	return r.Resources.Update(mattermost, current, desired, reqLogger)
@@ -117,13 +127,19 @@ func (r *MattermostReconciler) checkMattermostPodDisruptionBudget(
 // findOverlappingPodDisruptionBudget returns the name of a PodDisruptionBudget not controlled
 // by this Mattermost that selects its pods, or an empty string if there is none.
 func (r *MattermostReconciler) findOverlappingPodDisruptionBudget(mattermost *mmv1beta.Mattermost) (string, error) {
+	// The live Deployment includes resource patches, and keeps its old labels while an
+	// update job holds back an upgrade.
+	deployment := &appsv1.Deployment{}
+	if err := r.Client.Get(context.TODO(), k8sClient.ObjectKeyFromObject(mattermost), deployment); err != nil {
+		return "", errors.Wrap(err, "failed to get mattermost deployment")
+	}
+	podLabels := labels.Set(deployment.Spec.Template.Labels)
+
 	pdbList := &policyv1.PodDisruptionBudgetList{}
 	if err := r.Client.List(context.TODO(), pdbList, k8sClient.InNamespace(mattermost.Namespace)); err != nil {
-		return "", err
+		return "", errors.Wrap(err, "failed to list PodDisruptionBudgets")
 	}
 
-	// MattermostPodLabels writes into Spec.ResourceLabels, so call it on a copy.
-	podLabels := labels.Set(mattermost.DeepCopy().MattermostPodLabels(mattermost.Name))
 	for i := range pdbList.Items {
 		pdb := &pdbList.Items[i]
 		if metav1.IsControlledBy(pdb, mattermost) {
