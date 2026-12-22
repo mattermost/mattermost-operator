@@ -63,15 +63,19 @@ func (r *MattermostReconciler) checkMattermost(
 		}
 	}
 
-	recStatus, err := r.checkMattermostDeployment(mattermost, dbInfo, fsConfig, status, reqLogger)
-	if err != nil {
-		return recStatus, err
-	}
+	recStatus, deploymentErr := r.checkMattermostDeployment(mattermost, dbInfo, fsConfig, status, reqLogger)
 
-	// Runs after the Deployment check because it reads the pod labels from the live Deployment.
-	err = r.checkMattermostPodDisruptionBudget(mattermost, reqLogger)
-	if err != nil {
-		return reconcileStatus{}, err
+	// Runs after the Deployment check because it reads the live pod labels, and even if that
+	// check failed, so a stuck rollout does not leave overlapping PDBs blocking node drains.
+	pdbErr := r.checkMattermostPodDisruptionBudget(mattermost, reqLogger)
+	if deploymentErr != nil {
+		if pdbErr != nil {
+			reqLogger.Error(pdbErr, "Failed to check PodDisruptionBudget")
+		}
+		return recStatus, deploymentErr
+	}
+	if pdbErr != nil {
+		return reconcileStatus{}, pdbErr
 	}
 
 	return recStatus, nil

@@ -2,6 +2,7 @@ package mattermost
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 
@@ -2030,6 +2031,36 @@ func TestPodDisruptionBudgetFollowsLiveDeploymentLabels(t *testing.T) {
 
 		assert.False(t, recStatus.ResourcesReady)
 		require.NoError(t, c.Get(context.TODO(), ownedKey, &policyv1.PodDisruptionBudget{}))
+	})
+
+	t.Run("overlap is resolved even when the deployment update fails", func(t *testing.T) {
+		logger, c, reconciler := setupTestDeps(t)
+		mm := newMM()
+		mm.Spec.PodTemplate = &mmv1beta.PodTemplate{ExtraLabels: map[string]string{"tier": "frontend"}}
+		reconcileMM(t, reconciler, mm, logger)
+		require.NoError(t, c.Get(context.TODO(), ownedKey, &policyv1.PodDisruptionBudget{}))
+		require.NoError(t, c.Create(context.TODO(), tierPDB("frontend")))
+
+		withWatch, ok := c.(client.WithWatch)
+		require.True(t, ok)
+		failingClient := interceptor.NewClient(withWatch, interceptor.Funcs{
+			Update: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+				if _, isDeployment := obj.(*appsv1.Deployment); isDeployment {
+					return errors.New("update rejected")
+				}
+				return cl.Update(ctx, obj, opts...)
+			},
+		})
+		reconciler.Client = failingClient
+		reconciler.Resources = resources.NewResourceHelper(failingClient, reconciler.Scheme)
+
+		mm.Spec.MattermostEnv = []corev1.EnvVar{{Name: "CHANGED", Value: "true"}}
+		dbInfo, fsConfig := fixedDBAndFileStoreInfo(t, mm)
+		_, err := reconciler.checkMattermost(mm, dbInfo, fsConfig, &mmv1beta.MattermostStatus{}, logger)
+		require.ErrorContains(t, err, "update rejected")
+
+		err = c.Get(context.TODO(), ownedKey, &policyv1.PodDisruptionBudget{})
+		assert.True(t, k8sErrors.IsNotFound(err))
 	})
 }
 
