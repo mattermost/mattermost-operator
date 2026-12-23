@@ -169,17 +169,16 @@ func TestRegistryYAMLMatchesCorePluginEntry(t *testing.T) {
 			Labels:    map[string]string{mmv2alpha1.LabelManagedBy: mmv2alpha1.ManagedByGitOps},
 		},
 		Spec: mmv2alpha1.MattermostPluginSpec{
-			PluginID:            "com.mattermost.e2ev1",
-			MattermostRef:       corev1.LocalObjectReference{Name: mm.Name},
-			Placement:           mmv2alpha1.PluginPlacementRemote,
-			Runtime:             mmv2alpha1.PluginRuntimeRunner,
-			BridgeSchemaVersion: "1",
-			PermissionsSHA256:   strings.Repeat("a", 64),
-			Privileged:          true,
-			PrivilegedApproved:  true,
-			Hooks:               []string{"ConfigurationWillBeSaved"},
-			HookFailPolicies:    map[string]string{"ConfigurationWillBeSaved": "fail_open"},
-			Database:            mmv2alpha1.PluginDatabaseSpec{Access: mmv2alpha1.PluginDatabaseAccessAllTables},
+			PluginID:           "com.mattermost.e2ev1",
+			MattermostRef:      corev1.LocalObjectReference{Name: mm.Name},
+			Placement:          mmv2alpha1.PluginPlacementRemote,
+			Runtime:            mmv2alpha1.PluginRuntimeRunner,
+			PermissionsSHA256:  strings.Repeat("a", 64),
+			Privileged:         true,
+			PrivilegedApproved: true,
+			Hooks:              []string{"ConfigurationWillBeSaved"},
+			HookFailPolicies:   map[string]string{"ConfigurationWillBeSaved": "fail_open"},
+			Database:           mmv2alpha1.PluginDatabaseSpec{Access: mmv2alpha1.PluginDatabaseAccessAllTables},
 			StaticFilters: map[string]mmv2alpha1.PluginStaticFilter{
 				"MessageWillBePosted": {
 					ChannelTypes:    []string{"O", "P"},
@@ -233,7 +232,6 @@ func TestRegistryYAMLMatchesCorePluginEntry(t *testing.T) {
 	assert.Equal(t, "mattermost", gotV1.Namespace)
 	assert.Equal(t, 8443, gotV1.Port)
 	assert.Equal(t, []string{gotV1.ServiceName}, gotV1.Endpoints)
-	assert.Equal(t, "1", gotV1.BridgeSchemaVersion)
 	assert.True(t, gotV1.ConsentApproved)
 	assert.True(t, gotV1.Privileged)
 	assert.Equal(t, "gitops", gotV1.ManagedBy)

@@ -17,36 +17,3 @@ func ValidateClosedGuardReplicas(p *mmv2alpha1.MattermostPlugin) error {
 	}
 	return nil
 }
-
-// EvaluateCutover computes the live in-process to remote cutover state. While predeploying
-// or rolling back, Core keeps the plugin in-process and must not deactivate it.
-func EvaluateCutover(p *mmv2alpha1.MattermostPlugin, readyReplicas int32) *mmv2alpha1.PluginCutoverStatus {
-	if p.Spec.Cutover == nil || !p.Spec.Cutover.Enabled {
-		return &mmv2alpha1.PluginCutoverStatus{
-			Phase:           mmv2alpha1.CutoverPhaseIdle,
-			ActivePlacement: p.EffectivePlacement(),
-		}
-	}
-
-	if p.Spec.Cutover.Rollback {
-		return &mmv2alpha1.PluginCutoverStatus{
-			Phase:                              mmv2alpha1.CutoverPhaseRollingBack,
-			ActivePlacement:                    mmv2alpha1.PluginPlacementInProcess,
-			SkipDeactivateOnPlacementMigration: true,
-		}
-	}
-
-	if readyReplicas >= p.EffectiveReplicas() && readyReplicas > 0 {
-		return &mmv2alpha1.PluginCutoverStatus{
-			Phase:                              mmv2alpha1.CutoverPhaseActive,
-			ActivePlacement:                    mmv2alpha1.PluginPlacementRemote,
-			SkipDeactivateOnPlacementMigration: false,
-		}
-	}
-
-	return &mmv2alpha1.PluginCutoverStatus{
-		Phase:                              mmv2alpha1.CutoverPhasePredeploying,
-		ActivePlacement:                    mmv2alpha1.PluginPlacementInProcess,
-		SkipDeactivateOnPlacementMigration: true,
-	}
-}

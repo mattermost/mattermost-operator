@@ -66,9 +66,6 @@ func TestReconcileMode2PilotFullLifecycle(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "mm-prod",
 			Namespace: "mattermost",
-			Annotations: map[string]string{
-				mmv2alpha1.AnnotationServerSHA: "abc1234",
-			},
 		},
 	}
 	pluginCR := &mmv2alpha1.MattermostPlugin{
@@ -84,7 +81,6 @@ func TestReconcileMode2PilotFullLifecycle(t *testing.T) {
 			Runtime:            mmv2alpha1.PluginRuntimeRunner,
 			PrivilegedApproved: true,
 			Image:              "mattermost/plugin-runner:v10.0.0",
-			ServerVersionSHA:   "abc1234",
 			Replicas:           int32Ptr(2),
 			StaticFilters: map[string]mmv2alpha1.PluginStaticFilter{
 				"MessageWillBePosted": {MessageContains: []string{"github.com/"}},
@@ -159,63 +155,6 @@ func TestReconcileMode2PilotFullLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	err = c.Get(ctx, types.NamespacedName{Name: resName, Namespace: "mattermost"}, &policyv1.PodDisruptionBudget{})
 	assert.True(t, k8sErrors.IsNotFound(err), "PDB must be deleted when scaled to 1 replica")
-}
-
-func TestVersionSkewRejectsRolloutAndPreservesOldReplicas(t *testing.T) {
-	now := time.Now().UTC().Truncate(time.Second)
-	mm := &mmv1beta.Mattermost{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "mm-prod",
-			Namespace: "mattermost",
-			Annotations: map[string]string{
-				mmv2alpha1.AnnotationServerSHA: "good-sha-111",
-			},
-		},
-	}
-	pluginCR := &mmv2alpha1.MattermostPlugin{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:       "jira",
-			Namespace:  "mattermost",
-			Generation: 1,
-		},
-		Spec: mmv2alpha1.MattermostPluginSpec{
-			PluginID:           "jira",
-			MattermostRef:      corev1.LocalObjectReference{Name: "mm-prod"},
-			Runtime:            mmv2alpha1.PluginRuntimeRunner,
-			PrivilegedApproved: true,
-			Image:              "mattermost/plugin-runner:good",
-			ServerVersionSHA:   "good-sha-111",
-			Replicas:           int32Ptr(1),
-		},
-	}
-
-	r, c := newFakeReconciler(t, func() time.Time { return now }, mm, pluginCR)
-	req := ctrl.Request{NamespacedName: types.NamespacedName{Name: "jira", Namespace: "mattermost"}}
-	ctx := context.Background()
-
-	_, err := r.Reconcile(ctx, req)
-	require.NoError(t, err)
-
-	resName := mmv2alpha1.ResourceName("jira")
-	dep := &appsv1.Deployment{}
-	require.NoError(t, c.Get(ctx, types.NamespacedName{Name: resName, Namespace: "mattermost"}, dep))
-	assert.Equal(t, "mattermost/plugin-runner:good", dep.Spec.Template.Spec.Containers[0].Image)
-
-	require.NoError(t, c.Get(ctx, req.NamespacedName, pluginCR))
-	pluginCR.Spec.Image = "mattermost/plugin-runner:bad-skew"
-	pluginCR.Spec.ServerVersionSHA = "wrong-sha-999"
-	pluginCR.Generation = 2
-	require.NoError(t, c.Update(ctx, pluginCR))
-
-	_, err = r.Reconcile(ctx, req)
-	require.NoError(t, err)
-
-	require.NoError(t, c.Get(ctx, req.NamespacedName, pluginCR))
-	assert.Equal(t, mmv2alpha1.PluginStateSkewRejected, pluginCR.Status.State)
-
-	require.NoError(t, c.Get(ctx, types.NamespacedName{Name: resName, Namespace: "mattermost"}, dep))
-	assert.Equal(t, "mattermost/plugin-runner:good", dep.Spec.Template.Spec.Containers[0].Image,
-		"Old replicas must keep serving untouched when version skew is rejected")
 }
 
 func TestLeafRenewalAndDualRootCARollover(t *testing.T) {
@@ -370,73 +309,6 @@ func TestPrivilegedTierBlocksUnapprovedRunner(t *testing.T) {
 	require.NoError(t, c.Update(ctx, pluginCR))
 	reconcile()
 	assert.NoError(t, c.Get(ctx, depKey, &appsv1.Deployment{}))
-}
-
-func TestLiveCutoverAndRollbackUpdatesRegistryAtomically(t *testing.T) {
-	now := time.Now().UTC().Truncate(time.Second)
-	mm := &mmv1beta.Mattermost{
-		ObjectMeta: metav1.ObjectMeta{Name: "mm-prod", Namespace: "mattermost"},
-	}
-	pluginCR := &mmv2alpha1.MattermostPlugin{
-		ObjectMeta: metav1.ObjectMeta{Name: "boards-cutover", Namespace: "mattermost", Generation: 1},
-		Spec: mmv2alpha1.MattermostPluginSpec{
-			PluginID:          "com.mattermost.boardsv2",
-			MattermostRef:     corev1.LocalObjectReference{Name: "mm-prod"},
-			Placement:         mmv2alpha1.PluginPlacementRemote,
-			Runtime:           mmv2alpha1.PluginRuntimeNative,
-			Image:             "mattermost/plugin-boards@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-			PermissionsSHA256: "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
-			Replicas:          int32Ptr(2),
-			HasClosedGuard:    true,
-			Cutover:           &mmv2alpha1.PluginCutoverSpec{Enabled: true},
-		},
-	}
-
-	r, c := newFakeReconciler(t, func() time.Time { return now }, mm, pluginCR)
-	req := ctrl.Request{NamespacedName: types.NamespacedName{Name: "boards-cutover", Namespace: "mattermost"}}
-	ctx := context.Background()
-
-	// Predeploying keeps the plugin inProcess.
-	_, err := r.Reconcile(ctx, req)
-	require.NoError(t, err)
-
-	readRegistry := func() pluginres.RegistryEntry {
-		cm := &corev1.ConfigMap{}
-		require.NoError(t, c.Get(ctx, types.NamespacedName{Name: mmv2alpha1.RegistryConfigMapName("mm-prod"), Namespace: "mattermost"}, cm))
-		var doc pluginres.RegistryDocument
-		require.NoError(t, yaml.Unmarshal([]byte(cm.Data[pluginres.RegistryYAMLKey]), &doc))
-		require.Len(t, doc.Plugins, 1)
-		return doc.Plugins[0]
-	}
-
-	e1 := readRegistry()
-	assert.Equal(t, mmv2alpha1.PluginPlacementInProcess, e1.Placement)
-	assert.True(t, e1.SkipDeactivateOnPlacementMigration)
-
-	// The registry flips to remote only once every replica is Ready.
-	dep := &appsv1.Deployment{}
-	require.NoError(t, c.Get(ctx, types.NamespacedName{Name: mmv2alpha1.ResourceName("com.mattermost.boardsv2"), Namespace: "mattermost"}, dep))
-	dep.Status.Replicas = 2
-	dep.Status.ReadyReplicas = 2
-	dep.Status.UpdatedReplicas = 2
-	require.NoError(t, c.Status().Update(ctx, dep))
-
-	_, err = r.Reconcile(ctx, req)
-	require.NoError(t, err)
-	e2 := readRegistry()
-	assert.Equal(t, mmv2alpha1.PluginPlacementRemote, e2.Placement)
-	assert.False(t, e2.SkipDeactivateOnPlacementMigration)
-
-	// Rollback does not wait for readiness.
-	require.NoError(t, c.Get(ctx, req.NamespacedName, pluginCR))
-	pluginCR.Spec.Cutover.Rollback = true
-	require.NoError(t, c.Update(ctx, pluginCR))
-	_, err = r.Reconcile(ctx, req)
-	require.NoError(t, err)
-
-	e3 := readRegistry()
-	assert.Equal(t, mmv2alpha1.PluginPlacementInProcess, e3.Placement)
-	assert.True(t, e3.SkipDeactivateOnPlacementMigration)
 }
 
 func TestReconcileDeploymentPreservesRestartedAtAnnotation(t *testing.T) {

@@ -534,10 +534,6 @@ spec:
                 required:
                 - maxReplicas
                 type: object
-              bridgeSchemaVersion:
-                description: BridgeSchemaVersion declares the Mode 2 bridge schema
-                  version for compatibility checks.
-                type: string
               bundle:
                 description: |-
                   Bundle configures a System Console .tar.gz plugin bundle fetched over mTLS
@@ -574,20 +570,6 @@ spec:
                 - cr
                 - console
                 type: string
-              cutover:
-                description: Cutover orchestrates zero-downtime live Mode 1 -> Mode
-                  2/4 cutover and rollback (§4.2).
-                properties:
-                  enabled:
-                    description: |-
-                      Enabled pre-deploys remote pods while keeping registry placement at inProcess
-                      (with skipDeactivateOnPlacementMigration=true) until remote pods report Ready.
-                    type: boolean
-                  rollback:
-                    description: Rollback flips registry placement back to inProcess
-                      before draining remote pods.
-                    type: boolean
-                type: object
               database:
                 description: Database configures the plugin's database access.
                 properties:
@@ -1500,11 +1482,6 @@ spec:
                   type: object
                   x-kubernetes-map-type: atomic
                 type: array
-              serverVersionSHA:
-                description: |-
-                  ServerVersionSHA declares the Core server git SHA this Mode 2 plugin-runner was built against.
-                  If the parent Mattermost CR declares a different SHA, the Operator rejects the rollout and keeps old replicas serving.
-                type: string
               staticFilters:
                 additionalProperties:
                   description: PluginStaticFilter defines CR-level static hook filter
@@ -1641,29 +1618,6 @@ spec:
                   - type
                   type: object
                 type: array
-              cutover:
-                description: Cutover tracks the live Mode 1 -> Mode 2/4 cutover/rollback
-                  state machine.
-                properties:
-                  activePlacement:
-                    description: PluginPlacement selects whether a plugin runs in-process
-                      on Core or as a remote pod.
-                    enum:
-                    - inProcess
-                    - remote
-                    type: string
-                  phase:
-                    description: CutoverPhase tracks live Mode 1 -> Mode 2/4 placement
-                      cutover and rollback (§4.2).
-                    enum:
-                    - idle
-                    - predeploying
-                    - active
-                    - rolling_back
-                    type: string
-                  skipDeactivateOnPlacementMigration:
-                    type: boolean
-                type: object
               database:
                 description: Database reports the plugin's database access. It is
                   empty for a plugin without one.

@@ -41,7 +41,6 @@ import (
 
 const (
 	ConditionReady                      = "Ready"
-	ConditionVersionSkew                = "VersionSkew"
 	ConditionApprovalRequired           = "ApprovalRequired"
 	ConditionPrivilegedApprovalRequired = "PrivilegedApprovalRequired"
 	ConditionPreflightFailed            = "PreflightFailed"
@@ -187,12 +186,6 @@ func (r *MattermostPluginReconciler) Reconcile(ctx context.Context, req ctrl.Req
 		return r.blockDatabase(ctx, p, reason, message)
 	}
 
-	if reason := checkVersionSkew(p, mm); reason != "" {
-		reqLogger.Info("Rejecting Mode 2 plugin-runner rollout due to version skew", "reason", reason)
-		return r.blockRollout(ctx, p, mmv2alpha1.PluginStateSkewRejected, "VersionSkewDetected", reason, ConditionVersionSkew)
-	}
-	r.setCondition(p, ConditionVersionSkew, metav1.ConditionFalse, "VersionCompatible", "Runner matches Core version")
-
 	if err := pluginres.ValidateDigestPinned(p); err != nil {
 		reqLogger.Info("Rejecting plugin rollout due to unpinned Mode 4 image", "reason", err.Error())
 		return r.blockRollout(ctx, p, mmv2alpha1.PluginStateFailed, "UnpinnedImage", err.Error(), ConditionPreflightFailed)
@@ -326,7 +319,6 @@ func (r *MattermostPluginReconciler) Reconcile(ctx context.Context, req ctrl.Req
 	desired := p.EffectiveReplicas()
 	p.Status.Replicas = dep.Status.Replicas
 	p.Status.ReadyReplicas = dep.Status.ReadyReplicas
-	p.Status.Cutover = pluginres.EvaluateCutover(p, dep.Status.ReadyReplicas)
 
 	result := ctrl.Result{}
 	if dep.Status.ReadyReplicas >= desired && dep.Status.UpdatedReplicas >= desired {
@@ -339,14 +331,7 @@ func (r *MattermostPluginReconciler) Reconcile(ctx context.Context, req ctrl.Req
 			fmt.Sprintf("%d/%d plugin replicas ready", dep.Status.ReadyReplicas, desired))
 		result.RequeueAfter = requeueNotReady
 	}
-	if err := r.Status().Update(ctx, p); err != nil {
-		return ctrl.Result{}, err
-	}
-	// Render the registry again so it picks up the new cutover status.
-	if err := r.reconcileRegistryConfigMap(ctx, mm); err != nil {
-		return ctrl.Result{}, fmt.Errorf("sync registry ConfigMap after status update: %w", err)
-	}
-	return result, nil
+	return result, r.Status().Update(ctx, p)
 }
 
 // blockRollout sets the given conditions plus Ready=False and persists the status.
@@ -379,21 +364,6 @@ func (r *MattermostPluginReconciler) stopPlugin(ctx context.Context, p *mmv2alph
 		return client.IgnoreNotFound(r.deleteIfOwned(ctx, p, types.NamespacedName{Name: job, Namespace: p.Namespace}, &batchv1.Job{}))
 	}
 	return nil
-}
-
-func checkVersionSkew(p *mmv2alpha1.MattermostPlugin, mm *mmv1beta.Mattermost) string {
-	if p.EffectiveRuntime() != mmv2alpha1.PluginRuntimeRunner {
-		return ""
-	}
-	if want, core := p.Spec.ServerVersionSHA, mm.Annotations[mmv2alpha1.AnnotationServerSHA]; want != "" && core != "" && core != want {
-		return fmt.Sprintf("plugin-runner serverVersionSHA %q does not match Mattermost %s %q",
-			want, mmv2alpha1.AnnotationServerSHA, core)
-	}
-	if want, core := p.Spec.BridgeSchemaVersion, mm.Annotations[mmv2alpha1.AnnotationBridgeSchemaVersion]; want != "" && core != "" && core != want {
-		return fmt.Sprintf("plugin-runner bridgeSchemaVersion %q does not match Mattermost %s %q",
-			want, mmv2alpha1.AnnotationBridgeSchemaVersion, core)
-	}
-	return ""
 }
 
 func (r *MattermostPluginReconciler) setCondition(p *mmv2alpha1.MattermostPlugin, condType string, status metav1.ConditionStatus, reason, msg string) {

@@ -19,14 +19,6 @@ var (
 		[]string{"namespace", "plugin_id"},
 	)
 
-	pluginSkewRejectedGauge = prometheus.NewGaugeVec(
-		prometheus.GaugeOpts{
-			Name: "mm_plugin_skew_rejected",
-			Help: "1 if a Mode 2 plugin-runner rollout is rejected due to Core server SHA or bridge schema skew.",
-		},
-		[]string{"namespace", "plugin_id"},
-	)
-
 	pluginReadyReplicasGauge = prometheus.NewGaugeVec(
 		prometheus.GaugeOpts{
 			Name: "mm_plugin_ready_replicas",
@@ -39,7 +31,6 @@ var (
 func init() {
 	ctrlmetrics.Registry.MustRegister(
 		pluginApprovalPendingGauge,
-		pluginSkewRejectedGauge,
 		pluginReadyReplicasGauge,
 	)
 }
@@ -50,14 +41,10 @@ func recordPluginMetrics(p *mmv2alpha1.MattermostPlugin) {
 		"plugin_id": p.Spec.PluginID,
 	}
 
-	setFlag := func(gauge *prometheus.GaugeVec, on bool) {
-		value := 0.0
-		if on {
-			value = 1
-		}
-		gauge.With(labels).Set(value)
+	approvalPending := 0.0
+	if p.Status.State == mmv2alpha1.PluginStateApprovalRequired {
+		approvalPending = 1
 	}
-	setFlag(pluginApprovalPendingGauge, p.Status.State == mmv2alpha1.PluginStateApprovalRequired)
-	setFlag(pluginSkewRejectedGauge, p.Status.State == mmv2alpha1.PluginStateSkewRejected)
+	pluginApprovalPendingGauge.With(labels).Set(approvalPending)
 	pluginReadyReplicasGauge.With(labels).Set(float64(p.Status.ReadyReplicas))
 }

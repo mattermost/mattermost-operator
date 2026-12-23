@@ -234,9 +234,6 @@ func TestMattermostPluginEnvtestE2E(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "mm-e2e",
 			Namespace: ns.Name,
-			Annotations: map[string]string{
-				mmv2alpha1.AnnotationServerSHA: "sha-e2e-001",
-			},
 		},
 		Spec: mmv1beta.MattermostSpec{
 			Image:    "mattermost/mattermost-enterprise-edition",
@@ -265,7 +262,6 @@ func TestMattermostPluginEnvtestE2E(t *testing.T) {
 			Runtime:            mmv2alpha1.PluginRuntimeRunner,
 			Image:              "mattermost/plugin-runner:sha-e2e-001",
 			PrivilegedApproved: true,
-			ServerVersionSHA:   "sha-e2e-001",
 			Replicas:           int32Ptr(1),
 			StaticFilters: map[string]mmv2alpha1.PluginStaticFilter{
 				"MessageWillBePosted": {MessageContains: []string{"github.com/"}},
@@ -342,23 +338,6 @@ func TestMattermostPluginEnvtestE2E(t *testing.T) {
 		getErr := k8sClient.Get(ctx, resKey, &pdb)
 		return k8sErrors.IsNotFound(getErr)
 	}, 10*time.Second, 100*time.Millisecond)
-
-	require.NoError(t, k8sClient.Get(ctx, types.NamespacedName{Name: githubCR.Name, Namespace: ns.Name}, githubCR))
-	githubCR.Spec.Image = "mattermost/plugin-runner:bad-sha"
-	githubCR.Spec.ServerVersionSHA = "sha-mismatch-999"
-	require.NoError(t, k8sClient.Update(ctx, githubCR))
-
-	require.Eventually(t, func() bool {
-		var cur mmv2alpha1.MattermostPlugin
-		if getErr := k8sClient.Get(ctx, types.NamespacedName{Name: githubCR.Name, Namespace: ns.Name}, &cur); getErr != nil {
-			return false
-		}
-		return cur.Status.State == mmv2alpha1.PluginStateSkewRejected
-	}, 10*time.Second, 100*time.Millisecond)
-
-	require.NoError(t, k8sClient.Get(ctx, resKey, &dep))
-	assert.Equal(t, "mattermost/plugin-runner:sha-e2e-001", dep.Spec.Template.Spec.Containers[0].Image,
-		"Existing Deployment image must remain unchanged after version-skew rejection")
 
 	validDigest := "mattermost/plugin-weave@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	validHash := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"

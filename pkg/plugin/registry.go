@@ -38,30 +38,28 @@ type RegistryStaticFilter struct {
 // RegistryEntry matches Core's registry.PluginEntry YAML schema so Operator-rendered
 // registry.yaml ConfigMaps unmarshal losslessly into Core's StaticYAMLRegistry.
 type RegistryEntry struct {
-	PluginID                           string                          `json:"plugin_id"`
-	Placement                          mmv2alpha1.PluginPlacement      `json:"placement"`
-	Runtime                            mmv2alpha1.PluginRuntime        `json:"runtime,omitempty"`
-	ProtocolVersion                    int                             `json:"protocol_version,omitempty"`
-	Namespace                          string                          `json:"namespace,omitempty"`
-	ServiceName                        string                          `json:"service_name,omitempty"`
-	Port                               int32                           `json:"port,omitempty"`
-	Endpoints                          []string                        `json:"endpoints,omitempty"`
-	BridgeSchemaVersion                string                          `json:"bridge_schema_version,omitempty"`
-	StaticFilters                      map[string]RegistryStaticFilter `json:"static_filters,omitempty"`
-	ConsentApproved                    bool                            `json:"consent_approved,omitempty"`
-	Privileged                         bool                            `json:"privileged,omitempty"`
-	PrivilegedApproved                 bool                            `json:"privileged_approved,omitempty"`
-	ManagedBy                          string                          `json:"managed_by,omitempty"`
-	DatabaseAccess                     string                          `json:"database_access,omitempty"`
-	PermissionsSHA256                  string                          `json:"permissions_sha256,omitempty"`
-	Scopes                             []string                        `json:"scopes,omitempty"`
-	AllowedFilestorePrefixes           []string                        `json:"allowed_filestore_prefixes,omitempty"`
-	DeclaredCommandTriggers            []string                        `json:"declared_command_triggers,omitempty"`
-	QPSLimit                           int                             `json:"qps_limit,omitempty"`
-	Hooks                              []string                        `json:"hooks,omitempty"`
-	HookFailPolicies                   map[string]string               `json:"hook_fail_policies,omitempty"`
-	DeclaredSecretKeys                 []string                        `json:"declared_secret_keys,omitempty"`
-	SkipDeactivateOnPlacementMigration bool                            `json:"skip_deactivate_on_placement_migration,omitempty"`
+	PluginID                 string                          `json:"plugin_id"`
+	Placement                mmv2alpha1.PluginPlacement      `json:"placement"`
+	Runtime                  mmv2alpha1.PluginRuntime        `json:"runtime,omitempty"`
+	ProtocolVersion          int                             `json:"protocol_version,omitempty"`
+	Namespace                string                          `json:"namespace,omitempty"`
+	ServiceName              string                          `json:"service_name,omitempty"`
+	Port                     int32                           `json:"port,omitempty"`
+	Endpoints                []string                        `json:"endpoints,omitempty"`
+	StaticFilters            map[string]RegistryStaticFilter `json:"static_filters,omitempty"`
+	ConsentApproved          bool                            `json:"consent_approved,omitempty"`
+	Privileged               bool                            `json:"privileged,omitempty"`
+	PrivilegedApproved       bool                            `json:"privileged_approved,omitempty"`
+	ManagedBy                string                          `json:"managed_by,omitempty"`
+	DatabaseAccess           string                          `json:"database_access,omitempty"`
+	PermissionsSHA256        string                          `json:"permissions_sha256,omitempty"`
+	Scopes                   []string                        `json:"scopes,omitempty"`
+	AllowedFilestorePrefixes []string                        `json:"allowed_filestore_prefixes,omitempty"`
+	DeclaredCommandTriggers  []string                        `json:"declared_command_triggers,omitempty"`
+	QPSLimit                 int                             `json:"qps_limit,omitempty"`
+	Hooks                    []string                        `json:"hooks,omitempty"`
+	HookFailPolicies         map[string]string               `json:"hook_fail_policies,omitempty"`
+	DeclaredSecretKeys       []string                        `json:"declared_secret_keys,omitempty"`
 }
 
 // ValidateRegistryEntry reports whether a MattermostPlugin CR would produce a registry.yaml
@@ -117,11 +115,6 @@ func BuildRegistryConfigMap(mm *mmv1beta.Mattermost, plugins []mmv2alpha1.Matter
 			continue
 		}
 		placement := p.EffectivePlacement()
-		skipDeactivate := false
-		if p.Status.Cutover != nil && p.Status.Cutover.ActivePlacement != "" {
-			placement = p.Status.Cutover.ActivePlacement
-			skipDeactivate = p.Status.Cutover.SkipDeactivateOnPlacementMigration
-		}
 		runtime := p.EffectiveRuntime()
 		protocolVersion := 1
 		if runtime == mmv2alpha1.PluginRuntimeNative {
@@ -148,30 +141,28 @@ func BuildRegistryConfigMap(mm *mmv1beta.Mattermost, plugins []mmv2alpha1.Matter
 			endpoints = []string{serviceName}
 		}
 		entries = append(entries, RegistryEntry{
-			PluginID:                           p.Spec.PluginID,
-			Placement:                          placement,
-			Runtime:                            runtime,
-			ProtocolVersion:                    protocolVersion,
-			Namespace:                          p.Namespace,
-			ServiceName:                        serviceName,
-			Port:                               PortMTLS,
-			Endpoints:                          endpoints,
-			BridgeSchemaVersion:                p.Spec.BridgeSchemaVersion,
-			StaticFilters:                      staticFilters,
-			ConsentApproved:                    HasRecordedApproval(p),
-			Privileged:                         p.Spec.Privileged || p.RequiresDatabase(),
-			PrivilegedApproved:                 p.Spec.PrivilegedApproved,
-			ManagedBy:                          managedBy,
-			DatabaseAccess:                     string(p.Spec.Database.Access),
-			PermissionsSHA256:                  strings.TrimSpace(p.Spec.PermissionsSHA256),
-			Scopes:                             effectiveScopes(p),
-			AllowedFilestorePrefixes:           sortedUnique(p.Spec.AllowedFilestorePrefixes),
-			DeclaredCommandTriggers:            sortedUnique(p.Spec.DeclaredCommandTriggers),
-			QPSLimit:                           p.Spec.QPSLimit,
-			Hooks:                              sortedUnique(p.Spec.Hooks),
-			HookFailPolicies:                   p.Spec.HookFailPolicies,
-			DeclaredSecretKeys:                 sortedUnique(p.Spec.DeclaredSecretKeys),
-			SkipDeactivateOnPlacementMigration: skipDeactivate,
+			PluginID:                 p.Spec.PluginID,
+			Placement:                placement,
+			Runtime:                  runtime,
+			ProtocolVersion:          protocolVersion,
+			Namespace:                p.Namespace,
+			ServiceName:              serviceName,
+			Port:                     PortMTLS,
+			Endpoints:                endpoints,
+			StaticFilters:            staticFilters,
+			ConsentApproved:          HasRecordedApproval(p),
+			Privileged:               p.Spec.Privileged || p.RequiresDatabase(),
+			PrivilegedApproved:       p.Spec.PrivilegedApproved,
+			ManagedBy:                managedBy,
+			DatabaseAccess:           string(p.Spec.Database.Access),
+			PermissionsSHA256:        strings.TrimSpace(p.Spec.PermissionsSHA256),
+			Scopes:                   effectiveScopes(p),
+			AllowedFilestorePrefixes: sortedUnique(p.Spec.AllowedFilestorePrefixes),
+			DeclaredCommandTriggers:  sortedUnique(p.Spec.DeclaredCommandTriggers),
+			QPSLimit:                 p.Spec.QPSLimit,
+			Hooks:                    sortedUnique(p.Spec.Hooks),
+			HookFailPolicies:         p.Spec.HookFailPolicies,
+			DeclaredSecretKeys:       sortedUnique(p.Spec.DeclaredSecretKeys),
 		})
 	}
 

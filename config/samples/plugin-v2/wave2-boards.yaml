@@ -12,8 +12,6 @@ spec:
   permissionsSha256: "3333333333333333333333333333333333333333333333333333333333333333"
   replicas: 2
   hasClosedGuard: true
-  cutover:
-    enabled: true
   privilegedApproved: true
   database:
     # The plugin gets the installation's own database Secret and can read and change all of its data.
