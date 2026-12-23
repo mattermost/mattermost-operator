@@ -143,6 +143,33 @@ func (in *MattermostPluginSpec) DeepCopyInto(out *MattermostPluginSpec) {
 		*out = make([]string, len(*in))
 		copy(*out, *in)
 	}
+	if in.HookFailPolicies != nil {
+		in, out := &in.HookFailPolicies, &out.HookFailPolicies
+		*out = make(map[string]string, len(*in))
+		for key, val := range *in {
+			(*out)[key] = val
+		}
+	}
+	if in.Scopes != nil {
+		in, out := &in.Scopes, &out.Scopes
+		*out = make([]string, len(*in))
+		copy(*out, *in)
+	}
+	if in.AllowedFilestorePrefixes != nil {
+		in, out := &in.AllowedFilestorePrefixes, &out.AllowedFilestorePrefixes
+		*out = make([]string, len(*in))
+		copy(*out, *in)
+	}
+	if in.DeclaredCommandTriggers != nil {
+		in, out := &in.DeclaredCommandTriggers, &out.DeclaredCommandTriggers
+		*out = make([]string, len(*in))
+		copy(*out, *in)
+	}
+	if in.DeclaredSecretKeys != nil {
+		in, out := &in.DeclaredSecretKeys, &out.DeclaredSecretKeys
+		*out = make([]string, len(*in))
+		copy(*out, *in)
+	}
 	if in.OnInstall != nil {
 		in, out := &in.OnInstall, &out.OnInstall
 		*out = new(PluginOnInstallSpec)

@@ -47,8 +47,10 @@ type corePluginEntry struct {
 	PermissionsSHA256        string                      `yaml:"permissions_sha256,omitempty"`
 	Scopes                   []string                    `yaml:"scopes,omitempty"`
 	AllowedFilestorePrefixes []string                    `yaml:"allowed_filestore_prefixes,omitempty"`
+	DeclaredCommandTriggers  []string                    `yaml:"declared_command_triggers,omitempty"`
 	QPSLimit                 int                         `yaml:"qps_limit,omitempty"`
 	Hooks                    []string                    `yaml:"hooks,omitempty"`
+	HookFailPolicies         map[string]string           `yaml:"hook_fail_policies,omitempty"`
 	DeclaredSecretKeys       []string                    `yaml:"declared_secret_keys,omitempty"`
 }
 
@@ -172,7 +174,11 @@ func TestRegistryYAMLMatchesCorePluginEntry(t *testing.T) {
 			Placement:           mmv2alpha1.PluginPlacementRemote,
 			Runtime:             mmv2alpha1.PluginRuntimeRunner,
 			BridgeSchemaVersion: "1",
+			PermissionsSHA256:   strings.Repeat("a", 64),
+			Privileged:          true,
 			PrivilegedApproved:  true,
+			Hooks:               []string{"ConfigurationWillBeSaved"},
+			HookFailPolicies:    map[string]string{"ConfigurationWillBeSaved": "fail_open"},
 			Database:            mmv2alpha1.PluginDatabaseSpec{Access: mmv2alpha1.PluginDatabaseAccessAllTables},
 			StaticFilters: map[string]mmv2alpha1.PluginStaticFilter{
 				"MessageWillBePosted": {
@@ -194,15 +200,20 @@ func TestRegistryYAMLMatchesCorePluginEntry(t *testing.T) {
 			},
 		},
 		Spec: mmv2alpha1.MattermostPluginSpec{
-			Hooks:              []string{"UserHasLoggedIn", " MessageHasBeenPosted", "UserHasLoggedIn"},
-			PluginID:           "com.mattermost.e2ev2",
-			Version:            "2.1.0",
-			MattermostRef:      corev1.LocalObjectReference{Name: mm.Name},
-			Placement:          mmv2alpha1.PluginPlacementRemote,
-			Runtime:            mmv2alpha1.PluginRuntimeNative,
-			PermissionsSHA256:  strings.Repeat("b", 64),
-			PrivilegedApproved: true,
-			Database:           mmv2alpha1.PluginDatabaseSpec{Access: mmv2alpha1.PluginDatabaseAccessAllTables},
+			Hooks:                    []string{"UserHasLoggedIn", " MessageHasBeenPosted", "UserHasLoggedIn"},
+			HookFailPolicies:         map[string]string{"OnSAMLLogin": "fail_open"},
+			AllowedFilestorePrefixes: []string{"plugins/com.mattermost.e2ev2/exports/"},
+			DeclaredCommandTriggers:  []string{"e2e"},
+			DeclaredSecretKeys:       []string{"api_key"},
+			QPSLimit:                 50,
+			PluginID:                 "com.mattermost.e2ev2",
+			Version:                  "2.1.0",
+			MattermostRef:            corev1.LocalObjectReference{Name: mm.Name},
+			Placement:                mmv2alpha1.PluginPlacementRemote,
+			Runtime:                  mmv2alpha1.PluginRuntimeNative,
+			PermissionsSHA256:        strings.Repeat("b", 64),
+			PrivilegedApproved:       true,
+			Database:                 mmv2alpha1.PluginDatabaseSpec{Access: mmv2alpha1.PluginDatabaseAccessAllTables},
 		},
 	}
 
@@ -244,6 +255,59 @@ func TestRegistryYAMLMatchesCorePluginEntry(t *testing.T) {
 	assert.Equal(t, []string{gotV2.ServiceName}, gotV2.Endpoints)
 	assert.Equal(t, []string{"commands:write", "posts:read"}, gotV2.Scopes)
 	assert.Equal(t, []string{"MessageHasBeenPosted", "UserHasLoggedIn"}, gotV2.Hooks)
+	assert.Equal(t, map[string]string{"OnSAMLLogin": "fail_open"}, gotV2.HookFailPolicies)
+	assert.Equal(t, []string{"plugins/com.mattermost.e2ev2/exports/"}, gotV2.AllowedFilestorePrefixes)
+	assert.Equal(t, []string{"e2e"}, gotV2.DeclaredCommandTriggers)
+	assert.Equal(t, []string{"api_key"}, gotV2.DeclaredSecretKeys)
+	assert.Equal(t, 50, gotV2.QPSLimit)
+	assert.Equal(t, []string{"ConfigurationWillBeSaved"}, gotV1.Hooks)
+	assert.Equal(t, map[string]string{"ConfigurationWillBeSaved": "fail_open"}, gotV1.HookFailPolicies)
+}
+
+func TestBuildRegistryConfigMapSkipsInvalidEntries(t *testing.T) {
+	mm := &mmv1beta.Mattermost{
+		ObjectMeta: metav1.ObjectMeta{Name: "mm-e2e", Namespace: "mattermost"},
+	}
+
+	valid := mmv2alpha1.MattermostPlugin{
+		ObjectMeta: metav1.ObjectMeta{Name: "valid", Namespace: "mattermost"},
+		Spec: mmv2alpha1.MattermostPluginSpec{
+			PluginID:           "com.mattermost.valid",
+			MattermostRef:      corev1.LocalObjectReference{Name: mm.Name},
+			Placement:          mmv2alpha1.PluginPlacementRemote,
+			Runtime:            mmv2alpha1.PluginRuntimeRunner,
+			PrivilegedApproved: true,
+		},
+	}
+	ownTables := valid
+	ownTables.Name = "own-tables"
+	ownTables.Spec.PluginID = "com.mattermost.owntables"
+	ownTables.Spec.Database.Access = mmv2alpha1.PluginDatabaseAccessOwnTables
+
+	badFailPolicy := valid
+	badFailPolicy.Name = "bad-policy"
+	badFailPolicy.Spec.PluginID = "com.mattermost.badpolicy"
+	badFailPolicy.Spec.HookFailPolicies = map[string]string{"UserWillLogIn": "fail_closed"}
+
+	badHash := valid
+	badHash.Name = "bad-hash"
+	badHash.Spec.PluginID = "com.mattermost.badhash"
+	badHash.Spec.PermissionsSHA256 = "not-a-sha"
+
+	cm, err := BuildRegistryConfigMap(mm, []mmv2alpha1.MattermostPlugin{valid, ownTables, badFailPolicy, badHash})
+	require.NoError(t, err)
+
+	var coreDoc coreStaticYAMLFile
+	require.NoError(t, yaml.Unmarshal([]byte(cm.Data[RegistryYAMLKey]), &coreDoc))
+	require.Len(t, coreDoc.Plugins, 1)
+	assert.Equal(t, "com.mattermost.valid", coreDoc.Plugins[0].PluginID)
+	assert.False(t, coreDoc.Plugins[0].ConsentApproved, "runner without permissions_sha256 must not be marked consent_approved")
+
+	emptyCM, err := BuildRegistryConfigMap(mm, nil)
+	require.NoError(t, err)
+	var emptyDoc coreStaticYAMLFile
+	require.NoError(t, yaml.Unmarshal([]byte(emptyCM.Data[RegistryYAMLKey]), &emptyDoc))
+	assert.Empty(t, emptyDoc.Plugins)
 }
 
 // TestDeploymentEnvMatchesSDKAndRunnerContract verifies rendered pod env vars use only the

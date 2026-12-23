@@ -62,13 +62,16 @@ func ValidateDigestPinned(p *mmv2alpha1.MattermostPlugin) error {
 // in the CR does. Filestore prefixes can also make a plugin Privileged, but a CR does not carry
 // them, so only Core enforces those.
 func PrivilegedReason(p *mmv2alpha1.MattermostPlugin) string {
+	if p.Spec.Privileged {
+		return "the plugin manifest marks it as Privileged"
+	}
 	if p.RequiresDatabase() {
 		return "it can do everything Core's database role can do (all_tables)"
 	}
 	if p.EffectivePlacement() == mmv2alpha1.PluginPlacementRemote && p.EffectiveRuntime() == mmv2alpha1.PluginRuntimeRunner {
 		return "a v1 plugin (runtime runner) can use the whole plugin API"
 	}
-	for _, scope := range parseAPIScopes(p) {
+	for _, scope := range effectiveScopes(p) {
 		if slices.Contains(privilegedScopes, scope) {
 			return fmt.Sprintf("it has the API scope %s", scope)
 		}
@@ -86,13 +89,11 @@ func PrivilegedReason(p *mmv2alpha1.MattermostPlugin) string {
 // ValidateConsent checks GitOps approval requirements.
 // Returns a non-empty reason string when rollout must be blocked with State=ApprovalRequired.
 func ValidateConsent(p *mmv2alpha1.MattermostPlugin) string {
-	if p.EffectiveRuntime() == mmv2alpha1.PluginRuntimeNative {
-		if p.Spec.PermissionsSHA256 == "" {
-			return "Mode 4 plugin requires spec.permissionsSha256"
-		}
-		if !sha256HexRe.MatchString(p.Spec.PermissionsSHA256) {
-			return fmt.Sprintf("spec.permissionsSha256 %q must be a 64-character lowercase hex SHA-256 digest", p.Spec.PermissionsSHA256)
-		}
+	if p.Spec.PermissionsSHA256 != "" && !sha256HexRe.MatchString(p.Spec.PermissionsSHA256) {
+		return fmt.Sprintf("spec.permissionsSha256 %q must be a 64-character lowercase hex SHA-256 digest", p.Spec.PermissionsSHA256)
+	}
+	if p.EffectiveRuntime() == mmv2alpha1.PluginRuntimeNative && p.Spec.PermissionsSHA256 == "" {
+		return "Mode 4 plugin requires spec.permissionsSha256"
 	}
 
 	return ""
@@ -119,11 +120,11 @@ func MissingApproval(p *mmv2alpha1.MattermostPlugin) (reason, message string) {
 	return "", ""
 }
 
-// HasRecordedApproval reports whether the CR carries an approval that Core may rely on: the
-// approved permissions hash of a v2 plugin, or privilegedApproved for a v1 plugin.
+// HasRecordedApproval reports whether the CR carries an approval that Core will accept:
+// no missing approval and a valid permissions_sha256 digest.
 func HasRecordedApproval(p *mmv2alpha1.MattermostPlugin) bool {
 	if reason, _ := MissingApproval(p); reason != "" {
 		return false
 	}
-	return p.EffectiveRuntime() == mmv2alpha1.PluginRuntimeNative || p.Spec.PrivilegedApproved
+	return sha256HexRe.MatchString(strings.TrimSpace(p.Spec.PermissionsSHA256))
 }

@@ -57,23 +57,30 @@ type DesiredPluginsResponse struct {
 // DesiredPlugin matches Core's gateway.DesiredPlugin JSON contract, plus optional
 // Operator-side overrides for forward compatibility.
 type DesiredPlugin struct {
-	PluginID           string                          `json:"plugin_id"`
-	Version            string                          `json:"version,omitempty"`
-	Enabled            bool                            `json:"enabled"`
-	Source             BundleSource                    `json:"source,omitempty"`
-	BundleSHA256       string                          `json:"bundle_sha256,omitempty"`
-	BundleURL          string                          `json:"bundle_url,omitempty"`
-	Image              string                          `json:"image,omitempty"`
-	PermissionsSHA256  string                          `json:"permissions_sha256,omitempty"`
-	ConsentApproved    bool                            `json:"consent_approved,omitempty"`
-	Revision           int64                           `json:"revision,omitempty"`
-	ProtocolVersion    int                             `json:"protocol_version,omitempty"`
-	Runtime            mmv2alpha1.PluginRuntime        `json:"runtime,omitempty"`
-	DatabaseAccess     mmv2alpha1.PluginDatabaseAccess `json:"database_access,omitempty"`
-	PrivilegedApproved bool                            `json:"privileged_approved,omitempty"`
-	Hooks              []string                        `json:"hooks,omitempty"`
-	Replicas           int32                           `json:"replicas,omitempty"`
-	MaxReplicas        int32                           `json:"max_replicas,omitempty"`
+	PluginID                 string                          `json:"plugin_id"`
+	Version                  string                          `json:"version,omitempty"`
+	Enabled                  bool                            `json:"enabled"`
+	Source                   BundleSource                    `json:"source,omitempty"`
+	BundleSHA256             string                          `json:"bundle_sha256,omitempty"`
+	BundleURL                string                          `json:"bundle_url,omitempty"`
+	Image                    string                          `json:"image,omitempty"`
+	PermissionsSHA256        string                          `json:"permissions_sha256,omitempty"`
+	ConsentApproved          bool                            `json:"consent_approved,omitempty"`
+	Revision                 int64                           `json:"revision,omitempty"`
+	ProtocolVersion          int                             `json:"protocol_version,omitempty"`
+	Runtime                  mmv2alpha1.PluginRuntime        `json:"runtime,omitempty"`
+	DatabaseAccess           mmv2alpha1.PluginDatabaseAccess `json:"database_access,omitempty"`
+	Privileged               bool                            `json:"privileged,omitempty"`
+	PrivilegedApproved       bool                            `json:"privileged_approved,omitempty"`
+	Scopes                   []string                        `json:"scopes,omitempty"`
+	Hooks                    []string                        `json:"hooks,omitempty"`
+	HookFailPolicies         map[string]string               `json:"hook_fail_policies,omitempty"`
+	AllowedFilestorePrefixes []string                        `json:"allowed_filestore_prefixes,omitempty"`
+	DeclaredCommandTriggers  []string                        `json:"declared_command_triggers,omitempty"`
+	DeclaredSecretKeys       []string                        `json:"declared_secret_keys,omitempty"`
+	QPSLimit                 int                             `json:"qps_limit,omitempty"`
+	Replicas                 int32                           `json:"replicas,omitempty"`
+	MaxReplicas              int32                           `json:"max_replicas,omitempty"`
 
 	// Optional Operator-only overrides (not required from Core gateway.DesiredPlugin).
 	Placement          mmv2alpha1.PluginPlacement `json:"placement,omitempty"`
@@ -392,18 +399,25 @@ func (s *DesiredStateSyncer) buildDesiredSpec(mm *mmv1beta.Mattermost, dp Desire
 	}
 
 	spec := mmv2alpha1.MattermostPluginSpec{
-		PluginID:           dp.PluginID,
-		Version:            dp.Version,
-		MattermostRef:      corev1.LocalObjectReference{Name: mm.Name},
-		Placement:          placement,
-		Runtime:            runtimeMode,
-		Image:              dp.Image,
-		AllowUnpinnedImage: dp.AllowUnpinnedImage,
-		Replicas:           &replicas,
-		ConfigSource:       mmv2alpha1.PluginConfigSourceConsole,
-		PermissionsSHA256:  dp.PermissionsSHA256,
-		PrivilegedApproved: dp.PrivilegedApproved,
-		Hooks:              dp.Hooks,
+		PluginID:                 dp.PluginID,
+		Version:                  dp.Version,
+		MattermostRef:            corev1.LocalObjectReference{Name: mm.Name},
+		Placement:                placement,
+		Runtime:                  runtimeMode,
+		Image:                    dp.Image,
+		AllowUnpinnedImage:       dp.AllowUnpinnedImage,
+		Replicas:                 &replicas,
+		ConfigSource:             mmv2alpha1.PluginConfigSourceConsole,
+		PermissionsSHA256:        dp.PermissionsSHA256,
+		Privileged:               dp.Privileged,
+		PrivilegedApproved:       dp.PrivilegedApproved,
+		Scopes:                   dp.Scopes,
+		Hooks:                    dp.Hooks,
+		HookFailPolicies:         dp.HookFailPolicies,
+		AllowedFilestorePrefixes: dp.AllowedFilestorePrefixes,
+		DeclaredCommandTriggers:  dp.DeclaredCommandTriggers,
+		DeclaredSecretKeys:       dp.DeclaredSecretKeys,
+		QPSLimit:                 dp.QPSLimit,
 		// The API server fills in the CRD's defaults. Without them here, every sync would see a
 		// difference and update the CR.
 		Database: mmv2alpha1.PluginDatabaseSpec{

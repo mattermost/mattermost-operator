@@ -400,6 +400,38 @@ type MattermostPluginSpec struct {
 	// +optional
 	Hooks []string `json:"hooks,omitempty"`
 
+	// HookFailPolicies sets per-hook fail behavior ("fail_closed" or "fail_open") for
+	// OnSAMLLogin and ConfigurationWillBeSaved. Part of Core's permissions hash.
+	// +optional
+	HookFailPolicies map[string]string `json:"hookFailPolicies,omitempty"`
+
+	// Scopes lists Core Gateway API scopes declared by the plugin. Part of Core's permissions hash.
+	// +optional
+	Scopes []string `json:"scopes,omitempty"`
+
+	// AllowedFilestorePrefixes lists filestore path prefixes the plugin may access. Part of Core's
+	// permissions hash.
+	// +optional
+	AllowedFilestorePrefixes []string `json:"allowedFilestorePrefixes,omitempty"`
+
+	// DeclaredCommandTriggers lists slash-command triggers declared by the plugin. Part of Core's
+	// permissions hash.
+	// +optional
+	DeclaredCommandTriggers []string `json:"declaredCommandTriggers,omitempty"`
+
+	// DeclaredSecretKeys lists secret keys declared by the plugin.
+	// +optional
+	DeclaredSecretKeys []string `json:"declaredSecretKeys,omitempty"`
+
+	// QPSLimit caps the plugin's Core Gateway requests per second.
+	// +optional
+	QPSLimit int `json:"qpsLimit,omitempty"`
+
+	// Privileged is true whenever the plugin's manifest marks it as Privileged. Part of Core's
+	// permissions hash.
+	// +optional
+	Privileged bool `json:"privileged,omitempty"`
+
 	// OnInstall configures a cluster-once OnInstall Job executed before rolling the Deployment (§4.2).
 	// +optional
 	OnInstall *PluginOnInstallSpec `json:"onInstall,omitempty"`

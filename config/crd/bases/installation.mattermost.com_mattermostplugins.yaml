@@ -62,6 +62,13 @@ spec:
                 description: 'AllowUnpinnedImage opts out of Mode 4 @sha256: digest
                   pinning for local/dev testing only.'
                 type: boolean
+              allowedFilestorePrefixes:
+                description: |-
+                  AllowedFilestorePrefixes lists filestore path prefixes the plugin may access. Part of Core's
+                  permissions hash.
+                items:
+                  type: string
+                type: array
               autoscaling:
                 description: Autoscaling configures an Operator-managed autoscaling/v2
                   HorizontalPodAutoscaler.
@@ -597,6 +604,19 @@ spec:
                     - all_tables
                     type: string
                 type: object
+              declaredCommandTriggers:
+                description: |-
+                  DeclaredCommandTriggers lists slash-command triggers declared by the plugin. Part of Core's
+                  permissions hash.
+                items:
+                  type: string
+                type: array
+              declaredSecretKeys:
+                description: DeclaredSecretKeys lists secret keys declared by the
+                  plugin.
+                items:
+                  type: string
+                type: array
               env:
                 description: Env appends additional non-reserved environment variables
                   to the plugin container.
@@ -747,6 +767,13 @@ spec:
                 description: HasClosedGuard marks that this plugin registers fail-closed
                   hooks (requires replicas >= 2 in Mode 4; §4.2).
                 type: boolean
+              hookFailPolicies:
+                additionalProperties:
+                  type: string
+                description: |-
+                  HookFailPolicies sets per-hook fail behavior ("fail_closed" or "fail_open") for
+                  OnSAMLLogin and ConfigurationWillBeSaved. Part of Core's permissions hash.
+                type: object
               hooks:
                 description: |-
                   Hooks lists the hooks that the plugin's manifest declares. Mattermost calls only these hooks,
@@ -1328,6 +1355,11 @@ spec:
                   (e.g. "github", "com.mattermost.weave").
                 minLength: 1
                 type: string
+              privileged:
+                description: |-
+                  Privileged is true whenever the plugin's manifest marks it as Privileged. Part of Core's
+                  permissions hash.
+                type: boolean
               privilegedApproved:
                 description: |-
                   PrivilegedApproved explicitly approves a plugin in Core's Privileged risk tier. That is every
@@ -1345,6 +1377,10 @@ spec:
                   noProxy:
                     type: string
                 type: object
+              qpsLimit:
+                description: QPSLimit caps the plugin's Core Gateway requests per
+                  second.
+                type: integer
               replicas:
                 default: 1
                 description: Replicas is the desired pod count. Scale-to-zero (0)
@@ -1412,6 +1448,12 @@ spec:
                 - runner
                 - native
                 type: string
+              scopes:
+                description: Scopes lists Core Gateway API scopes declared by the
+                  plugin. Part of Core's permissions hash.
+                items:
+                  type: string
+                type: array
               secretRefs:
                 description: SecretRefs mounts external Secrets at /var/run/secrets/mattermost/plugin-secrets
                   (0400).

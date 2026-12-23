@@ -38,30 +38,64 @@ type RegistryStaticFilter struct {
 // RegistryEntry matches Core's registry.PluginEntry YAML schema so Operator-rendered
 // registry.yaml ConfigMaps unmarshal losslessly into Core's StaticYAMLRegistry.
 type RegistryEntry struct {
-	PluginID            string                          `json:"plugin_id"`
-	Placement           mmv2alpha1.PluginPlacement      `json:"placement"`
-	Runtime             mmv2alpha1.PluginRuntime        `json:"runtime,omitempty"`
-	ProtocolVersion     int                             `json:"protocol_version,omitempty"`
-	Namespace           string                          `json:"namespace,omitempty"`
-	ServiceName         string                          `json:"service_name,omitempty"`
-	Port                int32                           `json:"port,omitempty"`
-	Endpoints           []string                        `json:"endpoints,omitempty"`
-	BridgeSchemaVersion string                          `json:"bridge_schema_version,omitempty"`
-	StaticFilters       map[string]RegistryStaticFilter `json:"static_filters,omitempty"`
-	ConsentApproved     bool                            `json:"consent_approved,omitempty"`
-	// Privileged means all_tables only, not the whole Privileged risk tier: Core derives the
-	// isolation level, and with it the permissions hash, from this field.
-	Privileged                         bool     `json:"privileged,omitempty"`
-	PrivilegedApproved                 bool     `json:"privileged_approved,omitempty"`
-	ManagedBy                          string   `json:"managed_by,omitempty"`
-	DatabaseAccess                     string   `json:"database_access,omitempty"`
-	PermissionsSHA256                  string   `json:"permissions_sha256,omitempty"`
-	Scopes                             []string `json:"scopes,omitempty"`
-	AllowedFilestorePrefixes           []string `json:"allowed_filestore_prefixes,omitempty"`
-	QPSLimit                           int      `json:"qps_limit,omitempty"`
-	Hooks                              []string `json:"hooks,omitempty"`
-	DeclaredSecretKeys                 []string `json:"declared_secret_keys,omitempty"`
-	SkipDeactivateOnPlacementMigration bool     `json:"skip_deactivate_on_placement_migration,omitempty"`
+	PluginID                           string                          `json:"plugin_id"`
+	Placement                          mmv2alpha1.PluginPlacement      `json:"placement"`
+	Runtime                            mmv2alpha1.PluginRuntime        `json:"runtime,omitempty"`
+	ProtocolVersion                    int                             `json:"protocol_version,omitempty"`
+	Namespace                          string                          `json:"namespace,omitempty"`
+	ServiceName                        string                          `json:"service_name,omitempty"`
+	Port                               int32                           `json:"port,omitempty"`
+	Endpoints                          []string                        `json:"endpoints,omitempty"`
+	BridgeSchemaVersion                string                          `json:"bridge_schema_version,omitempty"`
+	StaticFilters                      map[string]RegistryStaticFilter `json:"static_filters,omitempty"`
+	ConsentApproved                    bool                            `json:"consent_approved,omitempty"`
+	Privileged                         bool                            `json:"privileged,omitempty"`
+	PrivilegedApproved                 bool                            `json:"privileged_approved,omitempty"`
+	ManagedBy                          string                          `json:"managed_by,omitempty"`
+	DatabaseAccess                     string                          `json:"database_access,omitempty"`
+	PermissionsSHA256                  string                          `json:"permissions_sha256,omitempty"`
+	Scopes                             []string                        `json:"scopes,omitempty"`
+	AllowedFilestorePrefixes           []string                        `json:"allowed_filestore_prefixes,omitempty"`
+	DeclaredCommandTriggers            []string                        `json:"declared_command_triggers,omitempty"`
+	QPSLimit                           int                             `json:"qps_limit,omitempty"`
+	Hooks                              []string                        `json:"hooks,omitempty"`
+	HookFailPolicies                   map[string]string               `json:"hook_fail_policies,omitempty"`
+	DeclaredSecretKeys                 []string                        `json:"declared_secret_keys,omitempty"`
+	SkipDeactivateOnPlacementMigration bool                            `json:"skip_deactivate_on_placement_migration,omitempty"`
+}
+
+// ValidateRegistryEntry reports whether a MattermostPlugin CR would produce a registry.yaml
+// entry that Core accepts. Core refuses the entire registry file if any single entry is invalid.
+func ValidateRegistryEntry(p *mmv2alpha1.MattermostPlugin) error {
+	if strings.TrimSpace(p.Spec.PluginID) == "" {
+		return fmt.Errorf("plugin_id is empty")
+	}
+	placement := p.EffectivePlacement()
+	if placement != mmv2alpha1.PluginPlacementRemote && placement != mmv2alpha1.PluginPlacementInProcess {
+		return fmt.Errorf("unsupported placement %q", placement)
+	}
+	runtime := p.EffectiveRuntime()
+	if placement == mmv2alpha1.PluginPlacementRemote && runtime != mmv2alpha1.PluginRuntimeRunner && runtime != mmv2alpha1.PluginRuntimeNative {
+		return fmt.Errorf("unsupported remote runtime %q", runtime)
+	}
+	if p.Spec.Database.Access != "" && p.Spec.Database.Access != mmv2alpha1.PluginDatabaseAccessAllTables {
+		return fmt.Errorf("unsupported database_access %q", p.Spec.Database.Access)
+	}
+	if hash := strings.TrimSpace(p.Spec.PermissionsSHA256); hash != "" && !sha256HexRe.MatchString(hash) {
+		return fmt.Errorf("invalid permissions_sha256 %q", hash)
+	}
+	for hook, policy := range p.Spec.HookFailPolicies {
+		if hook != "OnSAMLLogin" && hook != "ConfigurationWillBeSaved" {
+			return fmt.Errorf("hook_fail_policies does not apply to hook %q", hook)
+		}
+		if policy != "fail_closed" && policy != "fail_open" {
+			return fmt.Errorf("invalid hook_fail_policies value %q for hook %q", policy, hook)
+		}
+	}
+	if p.Spec.QPSLimit < 0 {
+		return fmt.Errorf("negative qps_limit %d", p.Spec.QPSLimit)
+	}
+	return nil
 }
 
 // RegistryDocument is the top-level structure rendered into registry.yaml.
@@ -77,6 +111,9 @@ func BuildRegistryConfigMap(mm *mmv1beta.Mattermost, plugins []mmv2alpha1.Matter
 	for i := range plugins {
 		p := &plugins[i]
 		if p.DeletionTimestamp != nil {
+			continue
+		}
+		if err := ValidateRegistryEntry(p); err != nil {
 			continue
 		}
 		placement := p.EffectivePlacement()
@@ -122,13 +159,18 @@ func BuildRegistryConfigMap(mm *mmv1beta.Mattermost, plugins []mmv2alpha1.Matter
 			BridgeSchemaVersion:                p.Spec.BridgeSchemaVersion,
 			StaticFilters:                      staticFilters,
 			ConsentApproved:                    HasRecordedApproval(p),
-			Privileged:                         p.RequiresDatabase(),
+			Privileged:                         p.Spec.Privileged || p.RequiresDatabase(),
 			PrivilegedApproved:                 p.Spec.PrivilegedApproved,
 			ManagedBy:                          managedBy,
 			DatabaseAccess:                     string(p.Spec.Database.Access),
-			PermissionsSHA256:                  p.Spec.PermissionsSHA256,
-			Scopes:                             parseAPIScopes(p),
+			PermissionsSHA256:                  strings.TrimSpace(p.Spec.PermissionsSHA256),
+			Scopes:                             effectiveScopes(p),
+			AllowedFilestorePrefixes:           sortedUnique(p.Spec.AllowedFilestorePrefixes),
+			DeclaredCommandTriggers:            sortedUnique(p.Spec.DeclaredCommandTriggers),
+			QPSLimit:                           p.Spec.QPSLimit,
 			Hooks:                              sortedUnique(p.Spec.Hooks),
+			HookFailPolicies:                   p.Spec.HookFailPolicies,
+			DeclaredSecretKeys:                 sortedUnique(p.Spec.DeclaredSecretKeys),
 			SkipDeactivateOnPlacementMigration: skipDeactivate,
 		})
 	}
@@ -160,6 +202,16 @@ func BuildRegistryConfigMap(mm *mmv1beta.Mattermost, plugins []mmv2alpha1.Matter
 			RegistryYAMLKey: string(raw),
 		},
 	}, nil
+}
+
+func effectiveScopes(p *mmv2alpha1.MattermostPlugin) []string {
+	if len(p.Spec.Scopes) == 0 {
+		return parseAPIScopes(p)
+	}
+	combined := make([]string, 0, len(p.Spec.Scopes)+4)
+	combined = append(combined, p.Spec.Scopes...)
+	combined = append(combined, parseAPIScopes(p)...)
+	return sortedUnique(combined)
 }
 
 func parseAPIScopes(p *mmv2alpha1.MattermostPlugin) []string {
