@@ -71,6 +71,9 @@ func PrivilegedReason(p *mmv2alpha1.MattermostPlugin) string {
 	if p.RequiresDatabase() {
 		return "it can do everything Core's database role can do (all_tables)"
 	}
+	if p.Spec.CoreMetrics {
+		return "it can reach Mattermost's metrics port, which also serves memory dumps (coreMetrics)"
+	}
 	for _, scope := range effectiveScopes(p) {
 		if slices.Contains(privilegedScopes, scope) {
 			return fmt.Sprintf("it has the API scope %s", scope)

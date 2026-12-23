@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/go-logr/logr"
@@ -47,6 +48,7 @@ const (
 	ConditionTLSReady                   = "TLSReady"
 	ConditionDBReady                    = "DatabaseReady"
 	ConditionPluginV2Enabled            = "PluginV2Enabled"
+	ConditionEgressHostsEnforced        = "EgressHostsEnforced"
 
 	defaultMaxConcurrentReconciles = 8
 	requeueNotReady                = 10 * time.Second
@@ -264,10 +266,15 @@ func (r *MattermostPluginReconciler) Reconcile(ctx context.Context, req ctrl.Req
 	if err = r.reconcileNetworkPolicy(ctx, p); err != nil {
 		return ctrl.Result{}, fmt.Errorf("reconcile NetworkPolicy: %w", err)
 	}
-	if ciliumPol := pluginres.BuildCiliumFQDNPolicy(p); ciliumPol != nil {
-		if err = r.reconcileUnstructured(ctx, p, ciliumPol); err != nil {
-			return ctrl.Result{}, fmt.Errorf("reconcile CiliumNetworkPolicy: %w", err)
-		}
+	if err = r.reconcileCiliumFQDNPolicy(ctx, p); err != nil {
+		return ctrl.Result{}, fmt.Errorf("reconcile CiliumNetworkPolicy: %w", err)
+	}
+	if hosts := pluginres.UnenforcedEgressHosts(p); len(hosts) > 0 {
+		r.setCondition(p, ConditionEgressHostsEnforced, metav1.ConditionFalse, "NoFQDNEngine", fmt.Sprintf(
+			"The plugin is approved for %s, but can reach ports 80 and 443 of every public address, because a standard NetworkPolicy can't name hosts. With Cilium, set spec.networkPolicy.egress.fqdnEngine to cilium to enforce them",
+			strings.Join(hosts, ", ")))
+	} else {
+		meta.RemoveStatusCondition(&p.Status.Conditions, ConditionEgressHostsEnforced)
 	}
 	if stJob := pluginres.BuildNetworkPolicySelfTestJob(p); stJob != nil {
 		if err = r.ensureJobExists(ctx, p, stJob); err != nil {
@@ -655,6 +662,19 @@ func (r *MattermostPluginReconciler) reconcileNetworkPolicy(ctx context.Context,
 		existing.Spec = desired.Spec
 		existing.Labels = desired.Labels
 	})
+}
+
+func (r *MattermostPluginReconciler) reconcileCiliumFQDNPolicy(ctx context.Context, p *mmv2alpha1.MattermostPlugin) error {
+	if desired := pluginres.BuildCiliumFQDNPolicy(p); desired != nil {
+		return r.reconcileUnstructured(ctx, p, desired)
+	}
+	existing := &unstructured.Unstructured{}
+	existing.SetGroupVersionKind(pluginres.CiliumNetworkPolicyGVK)
+	key := types.NamespacedName{Name: pluginres.CiliumFQDNPolicyName(p), Namespace: p.Namespace}
+	if err := r.deleteIfOwned(ctx, p, key, existing); err != nil && !meta.IsNoMatchError(err) {
+		return err
+	}
+	return nil
 }
 
 func (r *MattermostPluginReconciler) reconcileHeadlessService(ctx context.Context, p *mmv2alpha1.MattermostPlugin) error {

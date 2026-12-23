@@ -170,6 +170,11 @@ func (in *MattermostPluginSpec) DeepCopyInto(out *MattermostPluginSpec) {
 		*out = make([]string, len(*in))
 		copy(*out, *in)
 	}
+	if in.EgressHosts != nil {
+		in, out := &in.EgressHosts, &out.EgressHosts
+		*out = make([]string, len(*in))
+		copy(*out, *in)
+	}
 	if in.OnInstall != nil {
 		in, out := &in.OnInstall, &out.OnInstall
 		*out = new(PluginOnInstallSpec)

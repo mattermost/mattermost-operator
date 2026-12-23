@@ -4,12 +4,15 @@
 package plugin
 
 import (
+	"net/netip"
 	"slices"
+	"strings"
 
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/apimachinery/pkg/util/validation"
 
 	mmv1beta "github.com/mattermost/mattermost-operator/apis/mattermost/v1beta1"
 	mmv2alpha1 "github.com/mattermost/mattermost-operator/apis/mattermost/v2alpha1"
@@ -45,13 +48,14 @@ func BuildNetworkPolicy(p *mmv2alpha1.MattermostPlugin) *networkingv1.NetworkPol
 	gatewayPortNum := PortCoreGateway
 	dbPortNum := PortPostgres
 	egressCfg := p.Spec.NetworkPolicy.Egress
-	if egressCfg != nil {
-		if egressCfg.CoreGatewayPort > 0 {
-			gatewayPortNum = egressCfg.CoreGatewayPort
-		}
-		if egressCfg.DatabasePort > 0 {
-			dbPortNum = egressCfg.DatabasePort
-		}
+	if egressCfg == nil {
+		egressCfg = &mmv2alpha1.PluginEgressSpec{}
+	}
+	if egressCfg.CoreGatewayPort > 0 {
+		gatewayPortNum = egressCfg.CoreGatewayPort
+	}
+	if egressCfg.DatabasePort > 0 {
+		dbPortNum = egressCfg.DatabasePort
 	}
 	gatewayPort := intstr.FromInt32(gatewayPortNum)
 	dbPort := intstr.FromInt32(dbPortNum)
@@ -107,7 +111,7 @@ func BuildNetworkPolicy(p *mmv2alpha1.MattermostPlugin) *networkingv1.NetworkPol
 		},
 	}
 
-	if egressCfg != nil && egressCfg.CoreMetrics {
+	if p.Spec.CoreMetrics || egressCfg.CoreMetrics {
 		coreMetricsPort := intstr.FromInt32(PortCoreMetrics)
 		egressRules = append(egressRules, networkingv1.NetworkPolicyEgressRule{
 			To:    []networkingv1.NetworkPolicyPeer{{PodSelector: corePodSelector}},
@@ -116,29 +120,35 @@ func BuildNetworkPolicy(p *mmv2alpha1.MattermostPlugin) *networkingv1.NetworkPol
 	}
 
 	if p.RequiresDatabase() {
-		rule := networkingv1.NetworkPolicyEgressRule{
-			Ports: []networkingv1.NetworkPolicyPort{{Protocol: &tcp, Port: &dbPort}},
-		}
 		// A NetworkPolicy can't name a host, so without CIDRs only the port limits this route.
-		if egressCfg != nil {
-			rule.To = ipBlockPeers(egressCfg.DatabaseCIDRs, egressCfg.CoreValkeyCIDRs)
+		peers := ipBlockPeers(egressCfg.DatabaseCIDRs, egressCfg.CoreValkeyCIDRs)
+		// A rule without peers allows every address, so CIDRs that are all excluded must give no rule.
+		if len(peers) > 0 || len(egressCfg.DatabaseCIDRs) == 0 {
+			egressRules = append(egressRules, networkingv1.NetworkPolicyEgressRule{
+				To:    peers,
+				Ports: []networkingv1.NetworkPolicyPort{{Protocol: &tcp, Port: &dbPort}},
+			})
 		}
-		egressRules = append(egressRules, rule)
 	}
 
 	// External egress is limited to HTTP(S) and never reaches Core's Postgres or Valkey.
-	if egressCfg != nil && len(egressCfg.AdditionalCIDRs) > 0 {
+	externalCIDRs := egressCfg.AdditionalCIDRs
+	if slices.Contains(sortedUnique(p.Spec.EgressHosts), AnyPublicHost) || len(UnenforcedEgressHosts(p)) > 0 {
+		externalCIDRs = append(slices.Clone(externalCIDRs), "0.0.0.0/0")
+	}
+	if len(externalCIDRs) > 0 {
 		except := slices.Concat(egressCfg.CorePostgresCIDRs, egressCfg.CoreValkeyCIDRs)
 		if egressCfg.BlockPrivateDefault == nil || *egressCfg.BlockPrivateDefault {
 			except = append(except,
 				"10.0.0.0/8",
 				"172.16.0.0/12",
 				"192.168.0.0/16",
+				"100.64.0.0/10",
 				"169.254.0.0/16",
 			)
 		}
 
-		if peers := ipBlockPeers(egressCfg.AdditionalCIDRs, except); len(peers) > 0 {
+		if peers := ipBlockPeers(externalCIDRs, except); len(peers) > 0 {
 			httpPort := intstr.FromInt32(80)
 			httpsPort := intstr.FromInt32(443)
 			egressRules = append(egressRules, networkingv1.NetworkPolicyEgressRule{
@@ -167,18 +177,57 @@ func BuildNetworkPolicy(p *mmv2alpha1.MattermostPlugin) *networkingv1.NetworkPol
 	}
 }
 
+// UnenforcedEgressHosts returns the approved hosts if the generated policy opens every public
+// address in their place, because a NetworkPolicy can't name a host.
+func UnenforcedEgressHosts(p *mmv2alpha1.MattermostPlugin) []string {
+	policy := p.Spec.NetworkPolicy
+	if p.IsRunner() || policy.ExistingPolicy != "" || policy.CustomPolicy != nil ||
+		(policy.Egress != nil && policy.Egress.FQDNEngine == FQDNEngineCilium) {
+		return nil
+	}
+	hosts := sortedUnique(p.Spec.EgressHosts)
+	if slices.Contains(hosts, AnyPublicHost) {
+		return nil
+	}
+	return hosts
+}
+
+func validEgressHost(host string) bool {
+	if host == AnyPublicHost {
+		return true
+	}
+	if _, err := netip.ParseAddr(host); err == nil {
+		return false
+	}
+	return len(validation.IsDNS1123Subdomain(strings.TrimPrefix(host, "*."))) == 0
+}
+
+// ipBlockPeers leaves out a CIDR that is excluded completely. The API server refuses an exception
+// that is not inside its CIDR, so each peer gets only those that are.
 func ipBlockPeers(cidrs, except []string) []networkingv1.NetworkPolicyPeer {
 	var peers []networkingv1.NetworkPolicyPeer
 	for _, cidr := range cidrs {
-		if cidr == "" {
+		if cidr == "" || slices.ContainsFunc(except, func(e string) bool { return containsCIDR(e, cidr) }) {
 			continue
+		}
+		var inside []string
+		for _, e := range except {
+			if containsCIDR(cidr, e) {
+				inside = append(inside, e)
+			}
 		}
 		peers = append(peers, networkingv1.NetworkPolicyPeer{
 			IPBlock: &networkingv1.IPBlock{
 				CIDR:   cidr,
-				Except: append([]string(nil), except...),
+				Except: inside,
 			},
 		})
 	}
 	return peers
+}
+
+func containsCIDR(outer, inner string) bool {
+	o, outerErr := netip.ParsePrefix(outer)
+	i, innerErr := netip.ParsePrefix(inner)
+	return outerErr == nil && innerErr == nil && o.Bits() <= i.Bits() && o.Contains(i.Addr())
 }

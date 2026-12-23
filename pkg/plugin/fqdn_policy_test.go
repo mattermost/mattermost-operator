@@ -33,8 +33,10 @@ func TestBuildCiliumFQDNPolicy(t *testing.T) {
 
 	fqdnRule := egress[1].(map[string]interface{})
 	toFQDNs := fqdnRule["toFQDNs"].([]interface{})
-	assert.Equal(t, map[string]interface{}{"matchName": "api.github.com"}, toFQDNs[0])
-	assert.Equal(t, map[string]interface{}{"matchPattern": "*.githubusercontent.com"}, toFQDNs[1])
+	assert.ElementsMatch(t, []interface{}{
+		map[string]interface{}{"matchName": "api.github.com"},
+		map[string]interface{}{"matchPattern": "*.githubusercontent.com"},
+	}, toFQDNs)
 
 	p.Spec.Runtime = mmv2alpha1.PluginRuntimeRunner
 	assert.Nil(t, BuildCiliumFQDNPolicy(p), "a runner's egress is not restricted")

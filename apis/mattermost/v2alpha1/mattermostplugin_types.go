@@ -155,14 +155,16 @@ type PluginSecretKeyRef struct {
 // PluginEgressSpec configures allow-only egress rules for Operator-generated NetworkPolicy.
 type PluginEgressSpec struct {
 	// AdditionalCIDRs lists external CIDRs the plugin is allowed to reach (always excluding Core PG/Valkey).
+	// A private range also needs blockPrivateDefault: false.
 	// +optional
 	AdditionalCIDRs []string `json:"additionalCIDRs,omitempty"`
 
-	// AdditionalHosts lists external hostnames declared for FQDN-capable CNIs and config validation.
+	// AdditionalHosts lists external hostnames for fqdnEngine cilium. With fqdnEngine none it opens nothing.
 	// +optional
 	AdditionalHosts []string `json:"additionalHosts,omitempty"`
 
-	// FQDNEngine selects optional FQDN policy emission ("none" or "cilium") for AdditionalHosts.
+	// FQDNEngine selects optional FQDN policy emission ("none" or "cilium") for AdditionalHosts and
+	// spec.egressHosts.
 	// +kubebuilder:validation:Enum=none;cilium
 	// +kubebuilder:default=none
 	// +optional
@@ -408,6 +410,20 @@ type MattermostPluginSpec struct {
 	// +optional
 	QPSLimit int `json:"qpsLimit,omitempty"`
 
+	// EgressHosts lists the external hosts that the plugin's manifest declares: a host name, "*." and
+	// a domain, or "*" for every public address. Part of Core's permissions hash. With
+	// networkPolicy.egress.fqdnEngine cilium, the plugin reaches only these hosts. A standard
+	// NetworkPolicy can't name a host, so without cilium any host here opens ports 80 and 443 of all
+	// public addresses. It has no effect for runtime runner, whose egress is not restricted.
+	// +optional
+	EgressHosts []string `json:"egressHosts,omitempty"`
+
+	// CoreMetrics is true if the plugin's manifest asks for the metrics port of the Mattermost pods.
+	// It opens the same route as networkPolicy.egress.coreMetrics, and puts the plugin in the
+	// Privileged risk tier. Part of Core's permissions hash.
+	// +optional
+	CoreMetrics bool `json:"coreMetrics,omitempty"`
+
 	// Privileged is true whenever the plugin's manifest marks it as Privileged. Part of Core's
 	// permissions hash.
 	// +optional
@@ -435,7 +451,7 @@ type MattermostPluginSpec struct {
 	PermissionsSHA256 string `json:"permissionsSha256,omitempty"`
 
 	// PrivilegedApproved explicitly approves a plugin in Core's Privileged risk tier. That is every
-	// plugin with runtime runner, database access all_tables, or a Privileged API scope.
+	// plugin with runtime runner, database access all_tables, coreMetrics, or a Privileged API scope.
 	// Must be true before the Operator deploys pods.
 	// +optional
 	PrivilegedApproved bool `json:"privilegedApproved,omitempty"`
@@ -448,7 +464,8 @@ type MattermostPluginSpec struct {
 	// +optional
 	Database PluginDatabaseSpec `json:"database,omitempty"`
 
-	// NetworkPolicy configures Layer 3 allow-only ingress/egress enforcement.
+	// NetworkPolicy configures Layer 3 allow-only ingress/egress enforcement. For a plugin installed
+	// from the System Console it can be set here, and is kept until the plugin is disabled or removed.
 	// +optional
 	NetworkPolicy PluginNetworkPolicySpec `json:"networkPolicy,omitempty"`
 

@@ -16,10 +16,8 @@ spec:
     MessageWillBePosted:
       messageContains:
         - "github.com/"
-  networkPolicy:
-    egress:
-      additionalHosts:
-        - api.github.com
-      fqdnEngine: none
+  # On a cluster with Cilium, set networkPolicy.egress.fqdnEngine to cilium to allow only this host.
+  egressHosts:
+    - api.github.com
   tls:
     mode: operator-ca

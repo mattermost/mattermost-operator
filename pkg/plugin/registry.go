@@ -60,6 +60,8 @@ type RegistryEntry struct {
 	Hooks                    []string                        `json:"hooks,omitempty"`
 	HookFailPolicies         map[string]string               `json:"hook_fail_policies,omitempty"`
 	DeclaredSecretKeys       []string                        `json:"declared_secret_keys,omitempty"`
+	EgressHosts              []string                        `json:"egress_hosts,omitempty"`
+	CoreMetrics              bool                            `json:"core_metrics,omitempty"`
 }
 
 // ValidateRegistryEntry reports whether a MattermostPlugin CR would produce a registry.yaml
@@ -88,6 +90,11 @@ func ValidateRegistryEntry(p *mmv2alpha1.MattermostPlugin) error {
 		}
 		if policy != "fail_closed" && policy != "fail_open" {
 			return fmt.Errorf("invalid hook_fail_policies value %q for hook %q", policy, hook)
+		}
+	}
+	for _, host := range sortedUnique(p.Spec.EgressHosts) {
+		if !validEgressHost(host) {
+			return fmt.Errorf("invalid egress_hosts value %q: use a lowercase host name, \"*.\" and a domain, or \"*\"", host)
 		}
 	}
 	if p.Spec.QPSLimit < 0 {
@@ -167,6 +174,8 @@ func BuildRegistryConfigMap(mm *mmv1beta.Mattermost, plugins []mmv2alpha1.Matter
 			Hooks:                    sortedUnique(p.Spec.Hooks),
 			HookFailPolicies:         p.Spec.HookFailPolicies,
 			DeclaredSecretKeys:       sortedUnique(p.Spec.DeclaredSecretKeys),
+			EgressHosts:              sortedUnique(p.Spec.EgressHosts),
+			CoreMetrics:              p.Spec.CoreMetrics,
 		})
 	}
 

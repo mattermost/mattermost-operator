@@ -4,6 +4,7 @@
 package plugin
 
 import (
+	"slices"
 	"strings"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -12,7 +13,11 @@ import (
 	mmv2alpha1 "github.com/mattermost/mattermost-operator/apis/mattermost/v2alpha1"
 )
 
-const FQDNEngineCilium = "cilium"
+const (
+	FQDNEngineCilium = "cilium"
+	// AnyPublicHost in spec.egressHosts stands for every public address.
+	AnyPublicHost = "*"
+)
 
 // CiliumNetworkPolicyGVK is the GroupVersionKind for cilium.io/v2 CiliumNetworkPolicy.
 var CiliumNetworkPolicyGVK = schema.GroupVersionKind{
@@ -21,25 +26,39 @@ var CiliumNetworkPolicyGVK = schema.GroupVersionKind{
 	Kind:    "CiliumNetworkPolicy",
 }
 
+// CiliumFQDNPolicyName returns the name of the policy that BuildCiliumFQDNPolicy builds.
+func CiliumFQDNPolicyName(p *mmv2alpha1.MattermostPlugin) string {
+	return mmv2alpha1.ResourceName(p.Spec.PluginID) + "-fqdn"
+}
+
 // BuildCiliumFQDNPolicy constructs an allow-only cilium.io/v2 CiliumNetworkPolicy enforcing
-// FQDN egress for spec.networkPolicy.egress.additionalHosts (restricted to ports 443/80 + DNS).
-// Returns nil when fqdnEngine != "cilium", existingPolicy is set, additionalHosts is empty, or the
-// plugin is a v1 plugin, whose egress is not restricted.
+// FQDN egress for spec.egressHosts and spec.networkPolicy.egress.additionalHosts (restricted to
+// ports 443/80 + DNS). Returns nil when fqdnEngine != "cilium", existingPolicy is set, there are no
+// hosts, or the plugin is a v1 plugin, whose egress is not restricted.
 func BuildCiliumFQDNPolicy(p *mmv2alpha1.MattermostPlugin) *unstructured.Unstructured {
 	if p.IsRunner() || p.Spec.NetworkPolicy.ExistingPolicy != "" {
 		return nil
 	}
 	egress := p.Spec.NetworkPolicy.Egress
-	if egress == nil || egress.FQDNEngine != FQDNEngineCilium || len(egress.AdditionalHosts) == 0 {
+	if egress == nil || egress.FQDNEngine != FQDNEngineCilium {
 		return nil
 	}
 
-	toFQDNs := make([]interface{}, 0, len(egress.AdditionalHosts))
-	for _, host := range egress.AdditionalHosts {
-		h := strings.TrimSpace(host)
-		if h == "" {
-			continue
+	var approved []string
+	for _, h := range p.Spec.EgressHosts {
+		h = strings.TrimSpace(h)
+		if h == AnyPublicHost {
+			continue // BuildNetworkPolicy opens it.
 		}
+		// "*." stands for every level below the domain. In Cilium that is "**.".
+		if strings.HasPrefix(h, "*.") {
+			h = "*" + h
+		}
+		approved = append(approved, h)
+	}
+	hosts := sortedUnique(slices.Concat(approved, egress.AdditionalHosts))
+	toFQDNs := make([]interface{}, 0, len(hosts))
+	for _, h := range hosts {
 		if strings.Contains(h, "*") {
 			toFQDNs = append(toFQDNs, map[string]interface{}{"matchPattern": h})
 		} else {
@@ -55,11 +74,10 @@ func BuildCiliumFQDNPolicy(p *mmv2alpha1.MattermostPlugin) *unstructured.Unstruc
 		matchLabels[k] = v
 	}
 
-	resName := mmv2alpha1.ResourceName(p.Spec.PluginID) + "-fqdn"
 	pol := &unstructured.Unstructured{
 		Object: map[string]interface{}{
 			"metadata": map[string]interface{}{
-				"name":      resName,
+				"name":      CiliumFQDNPolicyName(p),
 				"namespace": p.Namespace,
 			},
 			"spec": map[string]interface{}{

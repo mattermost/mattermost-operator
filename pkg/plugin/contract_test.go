@@ -52,6 +52,8 @@ type corePluginEntry struct {
 	Hooks                    []string                    `yaml:"hooks,omitempty"`
 	HookFailPolicies         map[string]string           `yaml:"hook_fail_policies,omitempty"`
 	DeclaredSecretKeys       []string                    `yaml:"declared_secret_keys,omitempty"`
+	EgressHosts              []string                    `yaml:"egress_hosts,omitempty"`
+	CoreMetrics              bool                        `yaml:"core_metrics,omitempty"`
 }
 
 type coreStaticYAMLFile struct {
@@ -202,6 +204,8 @@ func TestRegistryYAMLMatchesCorePluginEntry(t *testing.T) {
 			AllowedFilestorePrefixes: []string{"plugins/com.mattermost.e2ev2/exports/"},
 			DeclaredCommandTriggers:  []string{"e2e"},
 			DeclaredSecretKeys:       []string{"api_key"},
+			EgressHosts:              []string{"b.example.com", "a.example.com"},
+			CoreMetrics:              true,
 			QPSLimit:                 50,
 			PluginID:                 "com.mattermost.e2ev2",
 			Version:                  "2.1.0",
@@ -253,6 +257,8 @@ func TestRegistryYAMLMatchesCorePluginEntry(t *testing.T) {
 	assert.Equal(t, []string{"MessageHasBeenPosted", "UserHasLoggedIn"}, gotV2.Hooks)
 	assert.Equal(t, map[string]string{"OnSAMLLogin": "fail_open"}, gotV2.HookFailPolicies)
 	assert.Equal(t, []string{"plugins/com.mattermost.e2ev2/exports/"}, gotV2.AllowedFilestorePrefixes)
+	assert.Equal(t, []string{"a.example.com", "b.example.com"}, gotV2.EgressHosts)
+	assert.True(t, gotV2.CoreMetrics)
 	assert.Equal(t, []string{"e2e"}, gotV2.DeclaredCommandTriggers)
 	assert.Equal(t, []string{"api_key"}, gotV2.DeclaredSecretKeys)
 	assert.Equal(t, 50, gotV2.QPSLimit)

@@ -78,6 +78,8 @@ type DesiredPlugin struct {
 	AllowedFilestorePrefixes []string                        `json:"allowed_filestore_prefixes,omitempty"`
 	DeclaredCommandTriggers  []string                        `json:"declared_command_triggers,omitempty"`
 	DeclaredSecretKeys       []string                        `json:"declared_secret_keys,omitempty"`
+	EgressHosts              []string                        `json:"egress_hosts,omitempty"`
+	CoreMetrics              bool                            `json:"core_metrics,omitempty"`
 	QPSLimit                 int                             `json:"qps_limit,omitempty"`
 	Replicas                 int32                           `json:"replicas,omitempty"`
 	MaxReplicas              int32                           `json:"max_replicas,omitempty"`
@@ -303,6 +305,8 @@ func (s *DesiredStateSyncer) SyncInstallation(ctx context.Context, mm *mmv1beta.
 			continue
 		}
 
+		// Core never sends a network policy, so this one is the admin's.
+		desiredSpec.NetworkPolicy = existing.Spec.NetworkPolicy
 		specChanged := !apiequality.Semantic.DeepEqual(existing.Spec, desiredSpec)
 		approvedHashChanged := existing.Annotations[pluginres.AnnotationCoreApprovedPermissionsSHA256] != approvedHash
 		if specChanged || approvedHashChanged {
@@ -417,6 +421,8 @@ func (s *DesiredStateSyncer) buildDesiredSpec(mm *mmv1beta.Mattermost, dp Desire
 		AllowedFilestorePrefixes: dp.AllowedFilestorePrefixes,
 		DeclaredCommandTriggers:  dp.DeclaredCommandTriggers,
 		DeclaredSecretKeys:       dp.DeclaredSecretKeys,
+		EgressHosts:              dp.EgressHosts,
+		CoreMetrics:              dp.CoreMetrics,
 		QPSLimit:                 dp.QPSLimit,
 		// The API server fills in the CRD's defaults. Without them here, every sync would see a
 		// difference and update the CR.
