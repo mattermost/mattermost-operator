@@ -1403,7 +1403,7 @@ spec:
                     type: boolean
                   revision:
                     description: Revision optionally forces a new OnInstall Job run
-                      when bumped.
+                      when bumped. A new image or bundle always runs it.
                     type: string
                 type: object
               permissionsSha256:
@@ -1742,6 +1742,11 @@ spec:
                   observed by the controller.
                 format: int64
                 type: integer
+              onInstallCompletedJobName:
+                description: |-
+                  OnInstallCompletedJobName is the last OnInstall Job that succeeded. Its name identifies the
+                  installed image or bundle and spec.onInstall.revision, so OnInstall runs once for each.
+                type: string
               onInstallJobName:
                 description: OnInstallJobName records the most recent cluster-once
                   OnInstall Job name.

@@ -370,7 +370,7 @@ type PluginOnInstallSpec struct {
 	// Command optionally overrides the container command for the OnInstall Job.
 	// +optional
 	Command []string `json:"command,omitempty"`
-	// Revision optionally forces a new OnInstall Job run when bumped.
+	// Revision optionally forces a new OnInstall Job run when bumped. A new image or bundle always runs it.
 	// +optional
 	Revision string `json:"revision,omitempty"`
 }
@@ -622,6 +622,10 @@ type MattermostPluginStatus struct {
 	// OnInstallJobName records the most recent cluster-once OnInstall Job name.
 	// +optional
 	OnInstallJobName string `json:"onInstallJobName,omitempty"`
+	// OnInstallCompletedJobName is the last OnInstall Job that succeeded. Its name identifies the
+	// installed image or bundle and spec.onInstall.revision, so OnInstall runs once for each.
+	// +optional
+	OnInstallCompletedJobName string `json:"onInstallCompletedJobName,omitempty"`
 	// SelfTestJobName records the most recent NetworkPolicy egress self-test Job name.
 	// +optional
 	SelfTestJobName string `json:"selfTestJobName,omitempty"`

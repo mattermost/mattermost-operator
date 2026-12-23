@@ -30,6 +30,8 @@ import (
 	k8sErrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/rest"
+	"k8s.io/client-go/util/retry"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	ctrlconfig "sigs.k8s.io/controller-runtime/pkg/config"
@@ -46,6 +48,13 @@ import (
 // startEnvtest runs the reconciler against a real kube-apiserver and returns an uncached client.
 func startEnvtest(t *testing.T) (context.Context, client.Client) {
 	t.Helper()
+	cfg, k8sClient := startAPIServer(t)
+	startOperator(t, cfg)
+	return t.Context(), k8sClient
+}
+
+func startAPIServer(t *testing.T) (*rest.Config, client.Client) {
+	t.Helper()
 	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
 		t.Skip("KUBEBUILDER_ASSETS not set; skipping envtest integration test")
 	}
@@ -60,14 +69,18 @@ func startEnvtest(t *testing.T) (context.Context, client.Client) {
 		require.NoError(t, testEnv.Stop())
 	})
 
-	scheme := newTestScheme(t)
-	k8sClient, err := client.New(cfg, client.Options{Scheme: scheme})
+	k8sClient, err := client.New(cfg, client.Options{Scheme: newTestScheme(t)})
 	require.NoError(t, err)
+	return cfg, k8sClient
+}
 
+// startOperator returns a function that stops the operator and waits until it has.
+func startOperator(t *testing.T, cfg *rest.Config) (stop func()) {
+	t.Helper()
 	// Controller names are unique per process and every test starts its own manager.
 	skipNameValidation := true
 	mgr, err := ctrl.NewManager(cfg, ctrl.Options{
-		Scheme:     scheme,
+		Scheme:     newTestScheme(t),
 		Metrics:    metricsserver.Options{BindAddress: "0"},
 		Controller: ctrlconfig.Controller{SkipNameValidation: &skipNameValidation},
 	})
@@ -75,13 +88,90 @@ func startEnvtest(t *testing.T) (context.Context, client.Client) {
 	require.NoError(t, NewMattermostPluginReconciler(mgr).SetupWithManager(mgr))
 
 	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
+	stopped := make(chan struct{})
 	go func() {
+		defer close(stopped)
 		_ = mgr.Start(ctx)
 	}()
+	stop = func() {
+		cancel()
+		<-stopped
+	}
+	t.Cleanup(stop)
 	require.True(t, mgr.GetCache().WaitForCacheSync(ctx))
+	return stop
+}
 
-	return ctx, k8sClient
+func TestOnInstallRunsOnceAcrossRestartsEnvtest(t *testing.T) {
+	cfg, k8sClient := startAPIServer(t)
+	ctx := t.Context()
+	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "on-install"}}
+	require.NoError(t, k8sClient.Create(ctx, ns))
+	require.NoError(t, k8sClient.Create(ctx, &mmv1beta.Mattermost{ObjectMeta: metav1.ObjectMeta{Name: "mm", Namespace: ns.Name}}))
+	p := &mmv2alpha1.MattermostPlugin{
+		ObjectMeta: metav1.ObjectMeta{Name: "github", Namespace: ns.Name},
+		Spec: mmv2alpha1.MattermostPluginSpec{
+			PluginID:           "github",
+			MattermostRef:      corev1.LocalObjectReference{Name: "mm"},
+			Image:              "mattermost/plugin-runner:v1",
+			PrivilegedApproved: true,
+			OnInstall:          &mmv2alpha1.PluginOnInstallSpec{Enabled: true},
+		},
+	}
+	require.NoError(t, k8sClient.Create(ctx, p))
+	eventually := func(what string, ok func() bool) {
+		t.Helper()
+		require.Eventually(t, func() bool {
+			return k8sClient.Get(ctx, client.ObjectKeyFromObject(p), p) == nil && ok()
+		}, 15*time.Second, 100*time.Millisecond, what)
+	}
+	change := func(edit func()) {
+		t.Helper()
+		require.NoError(t, retry.RetryOnConflict(retry.DefaultRetry, func() error {
+			if err := k8sClient.Get(ctx, client.ObjectKeyFromObject(p), p); err != nil {
+				return err
+			}
+			edit()
+			return k8sClient.Update(ctx, p)
+		}))
+	}
+	jobExists := func(name string) bool {
+		return k8sClient.Get(ctx, types.NamespacedName{Name: name, Namespace: ns.Name}, &batchv1.Job{}) == nil
+	}
+
+	stop := startOperator(t, cfg)
+	eventually("the first Job", func() bool { return p.Status.OnInstallJobName != "" && jobExists(p.Status.OnInstallJobName) })
+	jobName := p.Status.OnInstallJobName
+	stop()
+
+	// The Job finishes while the operator is down.
+	job := &batchv1.Job{}
+	jobKey := types.NamespacedName{Name: jobName, Namespace: ns.Name}
+	require.NoError(t, k8sClient.Get(ctx, jobKey, job))
+	require.Nil(t, job.Spec.TTLSecondsAfterFinished, "the Job must not expire before its result is recorded")
+	job.Status.Succeeded = 1
+	require.NoError(t, k8sClient.Status().Update(ctx, job))
+
+	stop = startOperator(t, cfg)
+	eventually("the recorded result and TTL", func() bool {
+		return p.Status.OnInstallCompletedJobName == jobName &&
+			k8sClient.Get(ctx, jobKey, job) == nil && job.Spec.TTLSecondsAfterFinished != nil
+	})
+	stop()
+
+	// The TTL controller does not run in envtest.
+	require.NoError(t, k8sClient.Delete(ctx, job, client.PropagationPolicy(metav1.DeletePropagationBackground)))
+	startOperator(t, cfg)
+	change(func() { p.Spec.Replicas = int32Ptr(3) })
+	eventually("a rollout without a new Job", func() bool {
+		dep := &appsv1.Deployment{}
+		depKey := types.NamespacedName{Name: mmv2alpha1.ResourceName("github"), Namespace: ns.Name}
+		return k8sClient.Get(ctx, depKey, dep) == nil && *dep.Spec.Replicas == 3
+	})
+	assert.False(t, jobExists(jobName), "OnInstall must not run again after its Job expired")
+
+	change(func() { p.Spec.Image = "mattermost/plugin-runner:v2" })
+	eventually("a Job for the new version", func() bool { return p.Status.OnInstallJobName != jobName && jobExists(p.Status.OnInstallJobName) })
 }
 
 type updateCounter struct {

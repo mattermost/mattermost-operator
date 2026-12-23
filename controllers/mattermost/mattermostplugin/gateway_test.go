@@ -212,3 +212,83 @@ func TestInstallManifestHasPluginCRDAndRBAC(t *testing.T) {
 	require.NoError(t, yaml.Unmarshal(manifest["ClusterRole/"+wantRole.Name], &gotRole))
 	assert.Equal(t, wantRole.Rules, gotRole.Rules, "run make yaml")
 }
+
+func TestSecondInstallationInNamespaceIsRefused(t *testing.T) {
+	first := &mmv1beta.Mattermost{ObjectMeta: metav1.ObjectMeta{Name: "mm-first", Namespace: "mattermost", UID: "first"}}
+	second := &mmv1beta.Mattermost{ObjectMeta: metav1.ObjectMeta{Name: "mm-second", Namespace: "mattermost", UID: "second"}}
+	p := &mmv2alpha1.MattermostPlugin{
+		ObjectMeta: metav1.ObjectMeta{Name: "github", Namespace: "mattermost"},
+		Spec: mmv2alpha1.MattermostPluginSpec{
+			PluginID:           "github",
+			MattermostRef:      corev1.LocalObjectReference{Name: second.Name},
+			Image:              "mattermost/plugin-runner:v10.0.0",
+			PrivilegedApproved: true,
+		},
+	}
+	r, c := newFakeReconciler(t, time.Now, first, second, p)
+	ctx := context.Background()
+	svcKey := types.NamespacedName{Name: mmv2alpha1.CoreGatewayServiceName, Namespace: "mattermost"}
+
+	require.NoError(t, ReconcileCoreGateway(ctx, c, r.Scheme, first))
+	before := &corev1.Service{}
+	require.NoError(t, c.Get(ctx, svcKey, before))
+
+	assert.ErrorContains(t, ReconcileCoreGateway(ctx, c, r.Scheme, second), `belongs to Mattermost "mm-first"`)
+	_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(p)})
+	require.ErrorIs(t, err, errGatewayInUse)
+	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(p), p))
+	ready := meta.FindStatusCondition(p.Status.Conditions, ConditionReady)
+	require.NotNil(t, ready)
+	assert.Equal(t, "CoreGatewayInUse", ready.Reason)
+
+	after := &corev1.Service{}
+	require.NoError(t, c.Get(ctx, svcKey, after))
+	assert.Equal(t, before.Spec, after.Spec)
+	require.NoError(t, ReconcileCoreGateway(ctx, c, r.Scheme, first))
+}
+
+func TestFailedOnInstallJobExpires(t *testing.T) {
+	mm := &mmv1beta.Mattermost{ObjectMeta: metav1.ObjectMeta{Name: "mm-prod", Namespace: "mattermost"}}
+	p := &mmv2alpha1.MattermostPlugin{
+		ObjectMeta: metav1.ObjectMeta{Name: "github", Namespace: "mattermost"},
+		Spec: mmv2alpha1.MattermostPluginSpec{
+			PluginID:           "github",
+			MattermostRef:      corev1.LocalObjectReference{Name: mm.Name},
+			Image:              "mattermost/plugin-runner:v10.0.0",
+			PrivilegedApproved: true,
+			OnInstall:          &mmv2alpha1.PluginOnInstallSpec{Enabled: true},
+		},
+	}
+	r, c := newFakeReconciler(t, time.Now, mm, p)
+	ctx := context.Background()
+	reconcile := func() {
+		_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(p)})
+		require.NoError(t, err)
+		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(p), p))
+	}
+
+	reconcile()
+	job := &batchv1.Job{}
+	jobKey := types.NamespacedName{Name: p.Status.OnInstallJobName, Namespace: p.Namespace}
+	require.NoError(t, c.Get(ctx, jobKey, job))
+	assert.Nil(t, job.Spec.TTLSecondsAfterFinished)
+	job.Status.Conditions = []batchv1.JobCondition{{Type: batchv1.JobFailed, Status: corev1.ConditionTrue}}
+	require.NoError(t, c.Status().Update(ctx, job))
+
+	reconcile()
+	require.NoError(t, c.Get(ctx, jobKey, job))
+	assert.NotNil(t, job.Spec.TTLSecondsAfterFinished)
+	assert.Empty(t, p.Status.OnInstallCompletedJobName)
+
+	require.NoError(t, c.Delete(ctx, job))
+	reconcile()
+	require.NoError(t, c.Get(ctx, jobKey, job), "a failed OnInstall must be retried")
+	require.Nil(t, job.Spec.TTLSecondsAfterFinished)
+
+	p.Spec.OnInstall.Revision = "r2"
+	require.NoError(t, c.Update(ctx, p))
+	reconcile()
+	assert.NotEqual(t, jobKey.Name, p.Status.OnInstallJobName)
+	require.NoError(t, c.Get(ctx, jobKey, job))
+	assert.NotNil(t, job.Spec.TTLSecondsAfterFinished, "a superseded Job must still be cleaned up")
+}

@@ -6,8 +6,10 @@ package mattermostplugin
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"time"
 
 	"github.com/go-logr/logr"
@@ -215,6 +217,11 @@ func (r *MattermostPluginReconciler) Reconcile(ctx context.Context, req ctrl.Req
 	}
 
 	caBundle, err := r.reconcileCoreGateway(ctx, mm)
+	if errors.Is(err, errGatewayInUse) {
+		r.setCondition(p, ConditionReady, metav1.ConditionFalse, "CoreGatewayInUse", err.Error())
+		p.Status.State = mmv2alpha1.PluginStateFailed
+		_ = r.Status().Update(ctx, p)
+	}
 	if err != nil {
 		return ctrl.Result{}, err
 	}
@@ -263,12 +270,18 @@ func (r *MattermostPluginReconciler) Reconcile(ctx context.Context, req ctrl.Req
 	}
 
 	// The OnInstall Job must succeed before the Deployment rolls.
-	if installJob := pluginres.BuildOnInstallJob(p, tlsSecretName, dbSecretName, r.DefaultLoaderImage, r.DefaultRunnerImage); installJob != nil {
-		if err = r.ensureJobExists(ctx, p, installJob); err != nil {
-			return ctrl.Result{}, fmt.Errorf("reconcile OnInstall Job: %w", err)
+	installJob := pluginres.BuildOnInstallJob(p, tlsSecretName, dbSecretName, r.DefaultLoaderImage, r.DefaultRunnerImage)
+	if previous := p.Status.OnInstallJobName; previous != "" && (installJob == nil || installJob.Name != previous) {
+		if err = r.expireOnInstallJob(ctx, types.NamespacedName{Name: previous, Namespace: p.Namespace}); err != nil {
+			return ctrl.Result{}, fmt.Errorf("expire previous OnInstall Job: %w", err)
 		}
-		p.Status.OnInstallJobName = installJob.Name
-		if !r.isJobSucceeded(ctx, p.Namespace, installJob.Name) {
+	}
+	if installJob != nil {
+		installed, installErr := r.reconcileOnInstallJob(ctx, p, installJob)
+		if installErr != nil {
+			return ctrl.Result{}, fmt.Errorf("reconcile OnInstall Job: %w", installErr)
+		}
+		if !installed {
 			p.Status.State = mmv2alpha1.PluginStateReconciling
 			r.setCondition(p, ConditionReady, metav1.ConditionFalse, "OnInstallRunning",
 				fmt.Sprintf("Waiting for cluster-once OnInstall Job %q to complete", installJob.Name))
@@ -602,6 +615,54 @@ func (r *MattermostPluginReconciler) ensureJobExists(ctx context.Context, p *mmv
 		return r.createOwned(ctx, p, job)
 	}
 	return err
+}
+
+// reconcileOnInstallJob runs the OnInstall Job unless it already succeeded, and reports whether it
+// did. The result is saved in the status before the Job may expire.
+func (r *MattermostPluginReconciler) reconcileOnInstallJob(ctx context.Context, p *mmv2alpha1.MattermostPlugin, job *batchv1.Job) (bool, error) {
+	p.Status.OnInstallJobName = job.Name
+
+	existing := &batchv1.Job{}
+	err := r.Get(ctx, client.ObjectKeyFromObject(job), existing)
+	if k8sErrors.IsNotFound(err) {
+		if p.Status.OnInstallCompletedJobName == job.Name {
+			return true, nil
+		}
+		return false, r.createOwned(ctx, p, job)
+	}
+	if err != nil {
+		return false, err
+	}
+
+	succeeded := existing.Status.Succeeded > 0
+	if succeeded && p.Status.OnInstallCompletedJobName != job.Name {
+		p.Status.OnInstallCompletedJobName = job.Name
+		if err = r.Status().Update(ctx, p); err != nil {
+			return false, err
+		}
+	}
+	failed := slices.ContainsFunc(existing.Status.Conditions, func(c batchv1.JobCondition) bool {
+		return c.Type == batchv1.JobFailed && c.Status == corev1.ConditionTrue
+	})
+	if succeeded || failed {
+		if err = r.expireOnInstallJob(ctx, client.ObjectKeyFromObject(job)); err != nil {
+			return false, err
+		}
+	}
+	return p.Status.OnInstallCompletedJobName == job.Name, nil
+}
+
+func (r *MattermostPluginReconciler) expireOnInstallJob(ctx context.Context, key types.NamespacedName) error {
+	job := &batchv1.Job{}
+	if err := r.Get(ctx, key, job); err != nil {
+		return client.IgnoreNotFound(err)
+	}
+	if job.Spec.TTLSecondsAfterFinished != nil {
+		return nil
+	}
+	ttl := pluginres.OnInstallJobTTLSeconds
+	job.Spec.TTLSecondsAfterFinished = &ttl
+	return client.IgnoreNotFound(r.Update(ctx, job))
 }
 
 func (r *MattermostPluginReconciler) isJobSucceeded(ctx context.Context, namespace, name string) bool {

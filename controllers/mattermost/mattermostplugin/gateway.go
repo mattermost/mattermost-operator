@@ -5,6 +5,7 @@ package mattermostplugin
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -21,6 +22,9 @@ import (
 	pluginres "github.com/mattermost/mattermost-operator/pkg/plugin"
 	plugintls "github.com/mattermost/mattermost-operator/pkg/plugin/tls"
 )
+
+// The gateway's Service name and certificate name contain only the namespace.
+var errGatewayInUse = errors.New("only one Mattermost installation in a namespace can use Plugin v2")
 
 // ReconcileCoreGateway creates everything Core needs to start its Plugin v2 gateway: the Service,
 // the CA, the gateway certificate and the plugin registry. It does not depend on any plugin,
@@ -53,6 +57,12 @@ func (r *MattermostPluginReconciler) reconcileCoreGateway(ctx context.Context, m
 func (r *MattermostPluginReconciler) reconcileCoreGatewayService(ctx context.Context, mm *mmv1beta.Mattermost) error {
 	desired := pluginres.BuildCoreGatewayService(mm)
 	existing := &corev1.Service{}
+	if err := r.Get(ctx, client.ObjectKeyFromObject(desired), existing); client.IgnoreNotFound(err) != nil {
+		return err
+	}
+	if owner := metav1.GetControllerOf(existing); owner != nil && owner.UID != mm.UID {
+		return fmt.Errorf("%w: Service %s belongs to %s %q", errGatewayInUse, desired.Name, owner.Kind, owner.Name)
+	}
 	return r.apply(ctx, mm, desired, existing, func() {
 		existing.Spec.Selector = desired.Spec.Selector
 		existing.Spec.Ports = desired.Spec.Ports

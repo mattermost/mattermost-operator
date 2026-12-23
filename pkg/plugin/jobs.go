@@ -16,13 +16,18 @@ import (
 	mmv2alpha1 "github.com/mattermost/mattermost-operator/apis/mattermost/v2alpha1"
 )
 
+// OnInstallJobTTLSeconds is how long a finished OnInstall Job stays. A failed one runs again after that.
+const OnInstallJobTTLSeconds = int32(3600)
+
 const (
 	EnvPluginLifecycleHook  = "MM_PLUGIN_LIFECYCLE_HOOK"
 	EnvNetPolBlockedTargets = "MM_NETPOL_BLOCKED_TARGETS"
 )
 
 // BuildOnInstallJob builds the cluster-once OnInstall Job (expand-and-contract migrations and
-// webapp asset upload). Returns nil when spec.onInstall is disabled.
+// webapp asset upload). Returns nil when spec.onInstall is disabled. The Job has no TTL: the
+// controller sets OnInstallJobTTLSeconds once it has recorded the result, so that an operator that
+// was down when the Job finished still sees it.
 func BuildOnInstallJob(p *mmv2alpha1.MattermostPlugin, tlsSecretName, dbSecretName, defaultLoaderImage, defaultRunnerImage string) *batchv1.Job {
 	if p.Spec.OnInstall == nil || !p.Spec.OnInstall.Enabled {
 		return nil
@@ -51,7 +56,6 @@ func BuildOnInstallJob(p *mmv2alpha1.MattermostPlugin, tlsSecretName, dbSecretNa
 	jobName := fmt.Sprintf("%s-install-%s", mmv2alpha1.ResourceName(p.Spec.PluginID), hashSuffix)
 
 	backoffLimit := int32(3)
-	ttlSeconds := int32(3600)
 	labels := ResourceLabels(p)
 	labels[LabelAppComponent] = "on-install"
 
@@ -62,8 +66,7 @@ func BuildOnInstallJob(p *mmv2alpha1.MattermostPlugin, tlsSecretName, dbSecretNa
 			Labels:    labels,
 		},
 		Spec: batchv1.JobSpec{
-			BackoffLimit:            &backoffLimit,
-			TTLSecondsAfterFinished: &ttlSeconds,
+			BackoffLimit: &backoffLimit,
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{
 					Labels: labels,
