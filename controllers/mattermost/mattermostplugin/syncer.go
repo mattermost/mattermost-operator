@@ -57,22 +57,22 @@ type DesiredPluginsResponse struct {
 // DesiredPlugin matches Core's gateway.DesiredPlugin JSON contract, plus optional
 // Operator-side overrides for forward compatibility.
 type DesiredPlugin struct {
-	PluginID           string                        `json:"plugin_id"`
-	Version            string                        `json:"version,omitempty"`
-	Enabled            bool                          `json:"enabled"`
-	Source             BundleSource                  `json:"source,omitempty"`
-	BundleSHA256       string                        `json:"bundle_sha256,omitempty"`
-	BundleURL          string                        `json:"bundle_url,omitempty"`
-	Image              string                        `json:"image,omitempty"`
-	PermissionsSHA256  string                        `json:"permissions_sha256,omitempty"`
-	ConsentApproved    bool                          `json:"consent_approved,omitempty"`
-	Revision           int64                         `json:"revision,omitempty"`
-	ProtocolVersion    int                           `json:"protocol_version,omitempty"`
-	Runtime            mmv2alpha1.PluginRuntime      `json:"runtime,omitempty"`
-	DatabaseTier       mmv2alpha1.PluginDatabaseTier `json:"database_tier,omitempty"`
-	PrivilegedApproved bool                          `json:"privileged_approved,omitempty"`
-	Replicas           int32                         `json:"replicas,omitempty"`
-	MaxReplicas        int32                         `json:"max_replicas,omitempty"`
+	PluginID           string                          `json:"plugin_id"`
+	Version            string                          `json:"version,omitempty"`
+	Enabled            bool                            `json:"enabled"`
+	Source             BundleSource                    `json:"source,omitempty"`
+	BundleSHA256       string                          `json:"bundle_sha256,omitempty"`
+	BundleURL          string                          `json:"bundle_url,omitempty"`
+	Image              string                          `json:"image,omitempty"`
+	PermissionsSHA256  string                          `json:"permissions_sha256,omitempty"`
+	ConsentApproved    bool                            `json:"consent_approved,omitempty"`
+	Revision           int64                           `json:"revision,omitempty"`
+	ProtocolVersion    int                             `json:"protocol_version,omitempty"`
+	Runtime            mmv2alpha1.PluginRuntime        `json:"runtime,omitempty"`
+	DatabaseAccess     mmv2alpha1.PluginDatabaseAccess `json:"database_access,omitempty"`
+	PrivilegedApproved bool                            `json:"privileged_approved,omitempty"`
+	Replicas           int32                           `json:"replicas,omitempty"`
+	MaxReplicas        int32                           `json:"max_replicas,omitempty"`
 
 	// Optional Operator-only overrides (not required from Core gateway.DesiredPlugin).
 	Placement                mmv2alpha1.PluginPlacement `json:"placement,omitempty"`
@@ -385,14 +385,10 @@ func (s *DesiredStateSyncer) buildDesiredSpec(mm *mmv1beta.Mattermost, dp Desire
 		}
 	}
 	placement := cmp.Or(dp.Placement, mmv2alpha1.PluginPlacementRemote)
-	dbTier := cmp.Or(dp.DatabaseTier, mmv2alpha1.PluginDatabaseTierNone)
-	switch dbTier {
-	case mmv2alpha1.PluginDatabaseTierNone,
-		mmv2alpha1.PluginDatabaseTierDurableKV,
-		mmv2alpha1.PluginDatabaseTierOwnTables,
-		mmv2alpha1.PluginDatabaseTierPrivileged:
+	switch dp.DatabaseAccess {
+	case "", mmv2alpha1.PluginDatabaseAccessOwnTables, mmv2alpha1.PluginDatabaseAccessAllTables:
 	default:
-		return mmv2alpha1.MattermostPluginSpec{}, fmt.Errorf("desired plugin %q has unsupported database_tier %q", dp.PluginID, dbTier)
+		return mmv2alpha1.MattermostPluginSpec{}, fmt.Errorf("desired plugin %q has unsupported database_access %q", dp.PluginID, dp.DatabaseAccess)
 	}
 
 	spec := mmv2alpha1.MattermostPluginSpec{
@@ -409,7 +405,7 @@ func (s *DesiredStateSyncer) buildDesiredSpec(mm *mmv1beta.Mattermost, dp Desire
 		AcknowledgedCapabilities: dp.AcknowledgedCapabilities,
 		PrivilegedApproved:       dp.PrivilegedApproved,
 		Database: mmv2alpha1.PluginDatabaseSpec{
-			Tier: dbTier,
+			Access: dp.DatabaseAccess,
 		},
 	}
 	if maxReplicas > 0 {

@@ -12,7 +12,7 @@ spec:
   permissionsSha256: "4444444444444444444444444444444444444444444444444444444444444444"
   replicas: 2
   database:
-    tier: own_tables
+    access: own_tables
     poolerMode: transaction
     maxOpenConns: 20
     replicaDsnEnabled: true

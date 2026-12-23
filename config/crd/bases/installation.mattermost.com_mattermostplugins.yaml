@@ -60,7 +60,7 @@ spec:
             properties:
               acknowledgedCapabilities:
                 description: AcknowledgedCapabilities lists explicitly acknowledged
-                  Elevated/Critical capabilities.
+                  Elevated/Privileged capabilities.
                 items:
                   type: string
                 type: array
@@ -589,9 +589,20 @@ spec:
                     type: boolean
                 type: object
               database:
-                description: Database configures database isolation tier, opt-out
-                  secrets, and provisioning.
+                description: Database configures database access, opt-out secrets,
+                  and provisioning.
                 properties:
+                  access:
+                    description: |-
+                      Access selects direct database access: "own_tables" (runtime native only), "all_tables"
+                      (everything Core's database role can do), or empty for no database credentials.
+                      The provisioner can grant all_tables only if Core connects to PostgreSQL with a role that
+                      is neither a superuser nor the master user of a managed database such as Amazon RDS.
+                    enum:
+                    - ""
+                    - own_tables
+                    - all_tables
+                    type: string
                   credentialHelper:
                     description: CredentialHelper configures an optional IAM/Entra
                       sidecar writing primary.dsn to an in-memory volume.
@@ -628,7 +639,7 @@ spec:
                     type: string
                   legacySharedOptIn:
                     description: |-
-                      LegacySharedOptIn explicitly opts a Mode 2 plugin-runner into Core's shared DB.
+                      LegacySharedOptIn explicitly opts a Mode 2 plugin-runner into Core's shared DB, like access all_tables.
                       Disabled by default (Mode 2 pilots receive zero DB credentials).
                     type: boolean
                   maxConnCeiling:
@@ -686,26 +697,6 @@ spec:
                   sessionDsnEnabled:
                     description: SessionDsnEnabled exposes MM_PLUGIN_DB_SESSION_DSN_FILE=/var/run/secrets/mattermost/db/session.dsn.
                     type: boolean
-                  sharedCoreDBSecretName:
-                    description: |-
-                      SharedCoreDBSecretName names the Core DB Secret whose ResourceVersion is mirrored to
-                      remote pods opted into shared-role mode so Core secret rotations roll plugin pods (S13).
-                    type: string
-                  sharedRoleOptIn:
-                    description: |-
-                      SharedRoleOptIn explicitly opts a v2 plugin into the discouraged shared-role fallback
-                      (requires "db:shared_role" in spec.acknowledgedCapabilities; DEC-6).
-                    type: boolean
-                  tier:
-                    default: none
-                    description: Tier selects the database isolation tier. Defaults
-                      to "none" (zero DB credentials).
-                    enum:
-                    - none
-                    - durable_kv
-                    - own_tables
-                    - privileged
-                    type: string
                 type: object
               env:
                 description: Env appends additional non-reserved environment variables
@@ -1346,7 +1337,7 @@ spec:
                         type: array
                       databaseCIDRs:
                         description: DatabaseCIDRs lists the plugin's own DB endpoint
-                          CIDRs (permitted only when database.tier != "none").
+                          CIDRs (permitted only when the plugin has database access).
                         items:
                           type: string
                         type: array
@@ -1426,8 +1417,9 @@ spec:
                 type: string
               privilegedApproved:
                 description: |-
-                  PrivilegedApproved explicitly acknowledges that a plugin requesting database.tier="privileged"
-                  can read and write all Core database tables. Must be true before the Operator deploys pods.
+                  PrivilegedApproved explicitly approves a plugin in Core's Privileged risk tier. That is every
+                  plugin with runtime runner, database access all_tables, or a Privileged API scope.
+                  Must be true before the Operator deploys pods.
                 type: boolean
               proxy:
                 description: Proxy configures deployment-time HTTP_PROXY/HTTPS_PROXY/NO_PROXY
@@ -1705,11 +1697,12 @@ spec:
                     type: string
                   isolationLevel:
                     description: IsolationLevel records the expected/measured DB isolation
-                      level ("isolated", "plugin-tier", "shared", "external-unverified").
+                      level ("isolated", "shared", "external-unverified").
                     type: string
-                  mirroredSecretVersion:
-                    description: MirroredSecretVersion records the Core DB Secret
-                      ResourceVersion mirrored to shared-role pods.
+                  provisionedFor:
+                    description: |-
+                      ProvisionedFor is the runtime and database access that the plugin's roles were last
+                      provisioned for, such as "native/own_tables". Empty while provisioning is pending.
                     type: string
                   provisionerJobName:
                     description: ProvisionerJobName is the most recent Provisioner
@@ -1729,8 +1722,8 @@ spec:
                     - converged
                     type: string
                   secretName:
-                    description: 'SecretName is the active DB Secret mounted by the
-                      plugin pod (empty for tier: none).'
+                    description: SecretName is the active DB Secret mounted by the
+                      plugin pod (empty without database access).
                     type: string
                 type: object
               dnsSlug:

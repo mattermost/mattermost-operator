@@ -35,8 +35,8 @@ func ValidateDatabaseBudget(p *mmv2alpha1.MattermostPlugin) error {
 		return fmt.Errorf("database rotation is refused for pre-provisioned existingSecret %q (Opt-Out Path 1)", p.Spec.Database.ExistingSecret)
 	}
 
-	if p.Spec.Database.ExternalDsnSecret != "" && p.EffectiveDatabaseTier() != mmv2alpha1.PluginDatabaseTierOwnTables {
-		return fmt.Errorf("database.externalDsnSecret is only permitted when database.tier is own_tables")
+	if p.Spec.Database.ExternalDsnSecret != "" && p.DatabaseAccess() != mmv2alpha1.PluginDatabaseAccessOwnTables {
+		return fmt.Errorf("database.externalDsnSecret is only permitted when database.access is own_tables")
 	}
 
 	budget := p.Spec.Database.MaxOpenConns

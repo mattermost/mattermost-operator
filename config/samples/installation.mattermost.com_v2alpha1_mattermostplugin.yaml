@@ -9,14 +9,14 @@ spec:
   placement: remote
   runtime: runner
   image: mattermost/plugin-runner:v10.0.0
+  # Every v1 plugin (runtime runner) is in the Privileged risk tier.
+  privilegedApproved: true
   replicas: 2
   maxReplicas: 4
   staticFilters:
     MessageWillBePosted:
       messageContains:
         - "github.com/"
-  database:
-    tier: none
   tls:
     mode: operator-ca
     rotateBeforeDays: 30

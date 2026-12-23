@@ -39,15 +39,15 @@ const (
 	PluginConfigSourceConsole PluginConfigSource = "console"
 )
 
-// PluginDatabaseTier selects the v2 database access tier.
-// +kubebuilder:validation:Enum=none;durable_kv;own_tables;privileged
-type PluginDatabaseTier string
+// PluginDatabaseAccess selects a plugin's direct database access. Empty means none.
+// +kubebuilder:validation:Enum="";own_tables;all_tables
+type PluginDatabaseAccess string
 
 const (
-	PluginDatabaseTierNone       PluginDatabaseTier = "none"
-	PluginDatabaseTierDurableKV  PluginDatabaseTier = "durable_kv"
-	PluginDatabaseTierOwnTables  PluginDatabaseTier = "own_tables"
-	PluginDatabaseTierPrivileged PluginDatabaseTier = "privileged"
+	// PluginDatabaseAccessOwnTables gives the plugin its own schema. It requires runtime native.
+	PluginDatabaseAccessOwnTables PluginDatabaseAccess = "own_tables"
+	// PluginDatabaseAccessAllTables lets the plugin do everything Core's database role can do.
+	PluginDatabaseAccessAllTables PluginDatabaseAccess = "all_tables"
 )
 
 // PluginPoolerMode selects the database connection pooler mode.
@@ -203,25 +203,17 @@ type PluginCredentialHelperSpec struct {
 
 // PluginDatabaseSpec configures database access and provisioning for a plugin.
 type PluginDatabaseSpec struct {
-	// Tier selects the database isolation tier. Defaults to "none" (zero DB credentials).
-	// +kubebuilder:default=none
+	// Access selects direct database access: "own_tables" (runtime native only), "all_tables"
+	// (everything Core's database role can do), or empty for no database credentials.
+	// The provisioner can grant all_tables only if Core connects to PostgreSQL with a role that
+	// is neither a superuser nor the master user of a managed database such as Amazon RDS.
 	// +optional
-	Tier PluginDatabaseTier `json:"tier,omitempty"`
+	Access PluginDatabaseAccess `json:"access,omitempty"`
 
-	// LegacySharedOptIn explicitly opts a Mode 2 plugin-runner into Core's shared DB.
+	// LegacySharedOptIn explicitly opts a Mode 2 plugin-runner into Core's shared DB, like access all_tables.
 	// Disabled by default (Mode 2 pilots receive zero DB credentials).
 	// +optional
 	LegacySharedOptIn bool `json:"legacySharedOptIn,omitempty"`
-
-	// SharedRoleOptIn explicitly opts a v2 plugin into the discouraged shared-role fallback
-	// (requires "db:shared_role" in spec.acknowledgedCapabilities; DEC-6).
-	// +optional
-	SharedRoleOptIn bool `json:"sharedRoleOptIn,omitempty"`
-
-	// SharedCoreDBSecretName names the Core DB Secret whose ResourceVersion is mirrored to
-	// remote pods opted into shared-role mode so Core secret rotations roll plugin pods (S13).
-	// +optional
-	SharedCoreDBSecretName string `json:"sharedCoreDBSecretName,omitempty"`
 
 	// ExistingSecret references a DBA/Vault/CNPG pre-provisioned Secret containing primary.dsn.
 	// +optional
@@ -302,7 +294,7 @@ type PluginEgressSpec struct {
 	// +optional
 	CoreValkeyCIDRs []string `json:"coreValkeyCIDRs,omitempty"`
 
-	// DatabaseCIDRs lists the plugin's own DB endpoint CIDRs (permitted only when database.tier != "none").
+	// DatabaseCIDRs lists the plugin's own DB endpoint CIDRs (permitted only when the plugin has database access).
 	// +optional
 	DatabaseCIDRs []string `json:"databaseCIDRs,omitempty"`
 
@@ -521,12 +513,13 @@ type MattermostPluginSpec struct {
 	// +optional
 	PermissionsSHA256 string `json:"permissionsSha256,omitempty"`
 
-	// AcknowledgedCapabilities lists explicitly acknowledged Elevated/Critical capabilities.
+	// AcknowledgedCapabilities lists explicitly acknowledged Elevated/Privileged capabilities.
 	// +optional
 	AcknowledgedCapabilities []string `json:"acknowledgedCapabilities,omitempty"`
 
-	// PrivilegedApproved explicitly acknowledges that a plugin requesting database.tier="privileged"
-	// can read and write all Core database tables. Must be true before the Operator deploys pods.
+	// PrivilegedApproved explicitly approves a plugin in Core's Privileged risk tier. That is every
+	// plugin with runtime runner, database access all_tables, or a Privileged API scope.
+	// Must be true before the Operator deploys pods.
 	// +optional
 	PrivilegedApproved bool `json:"privilegedApproved,omitempty"`
 
@@ -534,7 +527,7 @@ type MattermostPluginSpec struct {
 	// +optional
 	StaticFilters map[string]PluginStaticFilter `json:"staticFilters,omitempty"`
 
-	// Database configures database isolation tier, opt-out secrets, and provisioning.
+	// Database configures database access, opt-out secrets, and provisioning.
 	// +optional
 	Database PluginDatabaseSpec `json:"database,omitempty"`
 
@@ -584,16 +577,17 @@ type PluginDatabaseStatus struct {
 	// RotationStartedAt records when the current overlapping rotation began (20m grace window).
 	// +optional
 	RotationStartedAt *metav1.Time `json:"rotationStartedAt,omitempty"`
-	// SecretName is the active DB Secret mounted by the plugin pod (empty for tier: none).
+	// SecretName is the active DB Secret mounted by the plugin pod (empty without database access).
 	SecretName string `json:"secretName,omitempty"`
+	// ProvisionedFor is the runtime and database access that the plugin's roles were last
+	// provisioned for, such as "native/own_tables". Empty while provisioning is pending.
+	ProvisionedFor string `json:"provisionedFor,omitempty"`
 	// ProvisionerJobName is the most recent Provisioner Job created for this plugin.
 	ProvisionerJobName string `json:"provisionerJobName,omitempty"`
 	// DisableJobName is the most recent disable-old-slot Provisioner Job created during rotation cleanup.
 	DisableJobName string `json:"disableJobName,omitempty"`
-	// IsolationLevel records the expected/measured DB isolation level ("isolated", "plugin-tier", "shared", "external-unverified").
+	// IsolationLevel records the expected/measured DB isolation level ("isolated", "shared", "external-unverified").
 	IsolationLevel string `json:"isolationLevel,omitempty"`
-	// MirroredSecretVersion records the Core DB Secret ResourceVersion mirrored to shared-role pods.
-	MirroredSecretVersion string `json:"mirroredSecretVersion,omitempty"`
 }
 
 // MattermostPluginStatus defines the observed state of a MattermostPlugin.
@@ -702,18 +696,16 @@ func (p *MattermostPlugin) EffectiveRuntime() PluginRuntime {
 	return p.Spec.Runtime
 }
 
-// EffectiveDatabaseTier returns the DB tier, defaulting to none.
-func (p *MattermostPlugin) EffectiveDatabaseTier() PluginDatabaseTier {
-	if p.Spec.Database.Tier == "" {
-		return PluginDatabaseTierNone
+// DatabaseAccess returns the plugin's database access. As in Core, legacySharedOptIn gives a
+// Mode 2 plugin all_tables.
+func (p *MattermostPlugin) DatabaseAccess() PluginDatabaseAccess {
+	if p.Spec.Database.Access == "" && p.Spec.Database.LegacySharedOptIn && p.EffectiveRuntime() == PluginRuntimeRunner {
+		return PluginDatabaseAccessAllTables
 	}
-	return p.Spec.Database.Tier
+	return p.Spec.Database.Access
 }
 
 // RequiresDatabase returns true if the plugin receives database credentials and :5432 egress.
 func (p *MattermostPlugin) RequiresDatabase() bool {
-	if p.EffectiveDatabaseTier() != PluginDatabaseTierNone || p.Spec.Database.SharedRoleOptIn {
-		return true
-	}
-	return p.EffectiveRuntime() == PluginRuntimeRunner && p.Spec.Database.LegacySharedOptIn
+	return p.DatabaseAccess() != ""
 }

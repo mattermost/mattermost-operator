@@ -14,15 +14,12 @@ import (
 )
 
 const (
-	// CapabilityDBSharedRole is the Critical capability required for the discouraged shared-role fallback.
-	CapabilityDBSharedRole = "db:shared_role"
-	// CapabilityLegacySharedDB is the Critical capability required for Mode 2 legacySharedOptIn.
+	// CapabilityLegacySharedDB is the Privileged capability required for Mode 2 legacySharedOptIn.
 	CapabilityLegacySharedDB = "db:legacy_shared"
-
-	// AnnotationSharedDBSecretVersion annotates the PodTemplate when mirroring Core's DB Secret
-	// to remote shared-role pods so Core secret rotations trigger a clean rolling restart.
-	AnnotationSharedDBSecretVersion = "mattermost.com/shared-db-secret-version"
 )
+
+// privilegedScopes are the API scopes that Core's risk registry puts in the Privileged tier.
+var privilegedScopes = []string{"db:privileged", "db:shared_role", "files:read_all_bypass_membership"}
 
 var (
 	sha256DigestRe = regexp.MustCompile(`@sha256:[a-f0-9]{64}$`)
@@ -52,14 +49,39 @@ func ValidateDigestPinned(p *mmv2alpha1.MattermostPlugin) error {
 	return nil
 }
 
+// ValidateDatabaseAccess refuses own_tables for v1 plugins, whose tables are always in Core's schema.
+func ValidateDatabaseAccess(p *mmv2alpha1.MattermostPlugin) error {
+	if p.EffectiveRuntime() == mmv2alpha1.PluginRuntimeRunner && p.Spec.Database.Access == mmv2alpha1.PluginDatabaseAccessOwnTables {
+		return fmt.Errorf("database.access own_tables requires runtime native; a v1 plugin (runtime runner) needs all_tables or no database access")
+	}
+	return nil
+}
+
+// PrivilegedReason returns why Core puts the plugin in the Privileged risk tier, or "" if nothing
+// in the CR does. Hooks and filestore prefixes can also make a plugin Privileged, but a CR does
+// not carry them, so only Core enforces those.
+func PrivilegedReason(p *mmv2alpha1.MattermostPlugin) string {
+	switch p.DatabaseAccess() {
+	case "", mmv2alpha1.PluginDatabaseAccessOwnTables:
+	default:
+		return "it can do everything Core's database role can do (all_tables)"
+	}
+	if p.EffectivePlacement() == mmv2alpha1.PluginPlacementRemote && p.EffectiveRuntime() == mmv2alpha1.PluginRuntimeRunner {
+		return "a v1 plugin (runtime runner) can use the whole plugin API"
+	}
+	for _, scope := range parseAPIScopes(p) {
+		if slices.Contains(privilegedScopes, scope) {
+			return fmt.Sprintf("it has the API scope %s", scope)
+		}
+	}
+	return ""
+}
+
 // ValidateConsent checks GitOps approval requirements.
 // Returns a non-empty reason string when rollout must be blocked with State=ApprovalRequired.
 func ValidateConsent(p *mmv2alpha1.MattermostPlugin) string {
 	ack := p.Spec.AcknowledgedCapabilities
 	var missing []string
-	if p.Spec.Database.SharedRoleOptIn && !slices.Contains(ack, CapabilityDBSharedRole) {
-		missing = append(missing, CapabilityDBSharedRole)
-	}
 	if p.EffectiveRuntime() == mmv2alpha1.PluginRuntimeRunner && p.Spec.Database.LegacySharedOptIn && !slices.Contains(ack, CapabilityLegacySharedDB) {
 		missing = append(missing, CapabilityLegacySharedDB)
 	}

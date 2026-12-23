@@ -48,8 +48,7 @@ func TestDesiredPluginContractWithCoreGatewayPayload(t *testing.T) {
 				"revision": 8,
 				"protocol_version": 1,
 				"runtime": "runner",
-				"database_tier": "none",
-				"privileged_approved": false,
+				"privileged_approved": true,
 				"replicas": 2,
 				"max_replicas": 4
 			},
@@ -64,21 +63,21 @@ func TestDesiredPluginContractWithCoreGatewayPayload(t *testing.T) {
 				"revision": 9,
 				"protocol_version": 2,
 				"runtime": "native",
-				"database_tier": "privileged",
+				"database_access": "all_tables",
 				"privileged_approved": true,
 				"replicas": 2,
 				"max_replicas": 5
 			},
 			{
-				"plugin_id": "com.mattermost.badtier",
+				"plugin_id": "com.mattermost.badaccess",
 				"version": "0.2.0",
 				"enabled": true,
 				"source": "oci",
-				"image": "ghcr.io/mattermost/badtier@sha256:` + sha + `",
+				"image": "ghcr.io/mattermost/badaccess@sha256:` + sha + `",
 				"permissions_sha256": "` + permSHA + `",
 				"consent_approved": true,
 				"revision": 9,
-				"database_tier": "compliance_views"
+				"database_access": "compliance_views"
 			},
 			{
 				"plugin_id": "com.mattermost.disabled",
@@ -112,8 +111,8 @@ func TestDesiredPluginContractWithCoreGatewayPayload(t *testing.T) {
 	assert.Equal(t, "1.2.3", v1CR.Spec.Version)
 	assert.Equal(t, mmv2alpha1.PluginRuntimeRunner, v1CR.Spec.Runtime)
 	assert.Equal(t, mmv2alpha1.PluginPlacementRemote, v1CR.Spec.Placement)
-	assert.Equal(t, mmv2alpha1.PluginDatabaseTierNone, v1CR.Spec.Database.Tier)
-	assert.False(t, v1CR.Spec.PrivilegedApproved)
+	assert.Empty(t, v1CR.Spec.Database.Access)
+	assert.True(t, v1CR.Spec.PrivilegedApproved)
 	require.NotNil(t, v1CR.Spec.Replicas)
 	assert.Equal(t, int32(2), *v1CR.Spec.Replicas)
 	require.NotNil(t, v1CR.Spec.MaxReplicas)
@@ -128,7 +127,7 @@ func TestDesiredPluginContractWithCoreGatewayPayload(t *testing.T) {
 	require.NoError(t, k8sClient.Get(ctx, v2Key, v2CR))
 	assert.Equal(t, "2.1.0", v2CR.Spec.Version)
 	assert.Equal(t, mmv2alpha1.PluginRuntimeNative, v2CR.Spec.Runtime)
-	assert.Equal(t, mmv2alpha1.PluginDatabaseTierPrivileged, v2CR.Spec.Database.Tier)
+	assert.Equal(t, mmv2alpha1.PluginDatabaseAccessAllTables, v2CR.Spec.Database.Access)
 	assert.True(t, v2CR.Spec.PrivilegedApproved)
 	assert.Equal(t, permSHA, v2CR.Annotations[AnnotationCoreApprovedPermissionsSHA256])
 	require.NotNil(t, v2CR.Spec.Replicas)

@@ -44,7 +44,7 @@ type corePluginEntry struct {
 	Privileged               bool                        `yaml:"privileged,omitempty"`
 	PrivilegedApproved       bool                        `yaml:"privileged_approved,omitempty"`
 	ManagedBy                string                      `yaml:"managed_by,omitempty"`
-	DatabaseTier             string                      `yaml:"database_tier,omitempty"`
+	DatabaseAccess           string                      `yaml:"database_access,omitempty"`
 	PermissionsSHA256        string                      `yaml:"permissions_sha256,omitempty"`
 	Scopes                   []string                    `yaml:"scopes,omitempty"`
 	AllowedFilestorePrefixes []string                    `yaml:"allowed_filestore_prefixes,omitempty"`
@@ -67,11 +67,9 @@ func TestCoreAndSDKContractConstants(t *testing.T) {
 	assert.Equal(t, mmv2alpha1.PluginRuntime("runner"), mmv2alpha1.PluginRuntimeRunner)
 	assert.Equal(t, mmv2alpha1.PluginRuntime("native"), mmv2alpha1.PluginRuntimeNative)
 
-	// Shared database-tier vocabulary from Core's server/public/pluginv2/contract.
-	assert.Equal(t, pluginv2contract.DatabaseTierNone, string(mmv2alpha1.PluginDatabaseTierNone))
-	assert.Equal(t, pluginv2contract.DatabaseTierDurableKV, string(mmv2alpha1.PluginDatabaseTierDurableKV))
-	assert.Equal(t, pluginv2contract.DatabaseTierOwnTables, string(mmv2alpha1.PluginDatabaseTierOwnTables))
-	assert.Equal(t, pluginv2contract.DatabaseTierPrivileged, string(mmv2alpha1.PluginDatabaseTierPrivileged))
+	// Shared database access vocabulary from Core's server/public/pluginv2/contract.
+	assert.Equal(t, pluginv2contract.DatabaseAccessOwnTables, string(mmv2alpha1.PluginDatabaseAccessOwnTables))
+	assert.Equal(t, pluginv2contract.DatabaseAccessAllTables, string(mmv2alpha1.PluginDatabaseAccessAllTables))
 
 	// Shared ports and registry schema version from server/public/pluginv2/contract.
 	assert.Equal(t, int32(pluginv2contract.DefaultHooksPort), PortMTLS)
@@ -93,7 +91,7 @@ func TestCoreAndSDKContractConstants(t *testing.T) {
 	assert.Equal(t, pluginv2contract.EnvGatewaySAN, EnvCoreGatewaySAN)
 	assert.Equal(t, pluginv2contract.EnvTLSDir, EnvPluginTLSDir)
 	assert.Equal(t, pluginv2contract.EnvDBDSNFile, EnvPluginDBDSNFile)
-	assert.Equal(t, pluginv2contract.EnvDBTier, EnvPluginDBTier)
+	assert.Equal(t, pluginv2contract.EnvDBAccess, EnvPluginDBAccess)
 	assert.Equal(t, pluginv2contract.EnvDBIsolation, EnvPluginDBIsolation)
 	assert.Equal(t, "MM_PLUGIN_LEGACY_SHARED_DB_OPT_IN", EnvPluginLegacySharedDBOptIn)
 	assert.Equal(t, "MM_PLUGIN_BUNDLE_DIR", EnvPluginBundleDir)
@@ -120,34 +118,33 @@ func TestContractPermissionsSHA256GoldenVectors(t *testing.T) {
 			perm: pluginv2contract.ManifestPermissions{
 				PluginID:       "com.example.hello",
 				Scopes:         []string{"lifecycle:register", "config:site"},
-				DatabaseTier:   pluginv2contract.DatabaseTierNone,
 				IsolationLevel: pluginv2contract.IsolationNone,
 			},
-			want: "4db0b0861199f7e881511295fb0852c90a75ac288fc43680cbffe5c9d5edf7d8",
+			want: "188a81bab7e795627d895e2464a3ffd9a025547271e0f3812c28d80c210e2b6a",
 		},
 		{
 			name: "elevated_prefixes_and_triggers",
 			perm: pluginv2contract.ManifestPermissions{
 				PluginID:                 "com.example.metrics",
 				Scopes:                   []string{"files:write_prefix", "commands:write", "config:site"},
-				DatabaseTier:             pluginv2contract.DatabaseTierOwnTables,
+				DatabaseAccess:           pluginv2contract.DatabaseAccessOwnTables,
 				IsolationLevel:           pluginv2contract.IsolationIsolated,
 				StaticHooks:              []string{"ServeHTTP", "ExecuteCommand"},
 				AllowedFilestorePrefixes: []string{"plugins/com.example.metrics/exports/"},
 				DeclaredCommandTriggers:  []string{"metrics"},
 			},
-			want: "c0e224e3cb5548677a8ce9864f1c2f8dd33f77e5799136326caa2c1252da058c",
+			want: "53577b565372e5a43c28e8de7e98ebf0b8f9eee650ba21c4d484fc32350572c0",
 		},
 		{
-			name: "critical_privileged",
+			name: "all_tables",
 			perm: pluginv2contract.ManifestPermissions{
 				PluginID:       "com.example.audit",
 				Scopes:         []string{"db:privileged", "files:read_all_bypass_membership"},
-				DatabaseTier:   pluginv2contract.DatabaseTierPrivileged,
+				DatabaseAccess: pluginv2contract.DatabaseAccessAllTables,
 				IsolationLevel: pluginv2contract.IsolationShared,
 				FailClosed:     true,
 			},
-			want: "8e003d112384378f6166d6ba817c746bb1d3e1193203526be48085c363ea39f0",
+			want: "d5bd57b2c7ff56f1458dd93ce3816ae308fda134dd03a43227447c2499f1181e",
 		},
 	}
 
@@ -204,7 +201,7 @@ func TestRegistryYAMLMatchesCorePluginEntry(t *testing.T) {
 			Runtime:            mmv2alpha1.PluginRuntimeNative,
 			PermissionsSHA256:  strings.Repeat("b", 64),
 			PrivilegedApproved: true,
-			Database:           mmv2alpha1.PluginDatabaseSpec{Tier: mmv2alpha1.PluginDatabaseTierPrivileged},
+			Database:           mmv2alpha1.PluginDatabaseSpec{Access: mmv2alpha1.PluginDatabaseAccessAllTables},
 		},
 	}
 
@@ -227,9 +224,9 @@ func TestRegistryYAMLMatchesCorePluginEntry(t *testing.T) {
 	assert.Equal(t, "1", gotV1.BridgeSchemaVersion)
 	assert.True(t, gotV1.ConsentApproved)
 	assert.True(t, gotV1.LegacySharedDBOptIn)
-	assert.False(t, gotV1.Privileged)
+	assert.True(t, gotV1.Privileged)
 	assert.Equal(t, "gitops", gotV1.ManagedBy)
-	assert.Equal(t, "none", gotV1.DatabaseTier)
+	assert.Equal(t, "all_tables", gotV1.DatabaseAccess)
 	assert.Equal(t, []string{"[TAG]"}, gotV1.StaticFilters["MessageWillBePosted"].MessageContains)
 	assert.Equal(t, []string{"O", "P"}, gotV1.StaticFilters["MessageWillBePosted"].ChannelTypes)
 
@@ -242,7 +239,7 @@ func TestRegistryYAMLMatchesCorePluginEntry(t *testing.T) {
 	assert.True(t, gotV2.Privileged)
 	assert.True(t, gotV2.PrivilegedApproved)
 	assert.Equal(t, "console", gotV2.ManagedBy)
-	assert.Equal(t, "privileged", gotV2.DatabaseTier)
+	assert.Equal(t, "all_tables", gotV2.DatabaseAccess)
 	assert.Equal(t, strings.Repeat("b", 64), gotV2.PermissionsSHA256)
 	assert.Equal(t, []string{gotV2.ServiceName}, gotV2.Endpoints)
 	assert.Equal(t, []string{"commands:write", "posts:read"}, gotV2.Scopes)
@@ -256,7 +253,7 @@ func TestDeploymentEnvMatchesSDKAndRunnerContract(t *testing.T) {
 	p.Spec.Version = "1.4.0"
 	p.Spec.PermissionsSHA256 = permSHA
 	p.Spec.Runtime = mmv2alpha1.PluginRuntimeNative
-	p.Spec.Database.Tier = mmv2alpha1.PluginDatabaseTierOwnTables
+	p.Spec.Database.Access = mmv2alpha1.PluginDatabaseAccessOwnTables
 	p.Spec.Env = []corev1.EnvVar{
 		{Name: EnvPermissionsSHA256, Value: "spoofed"},
 		{Name: EnvPluginVersion, Value: "9.9.9"},
@@ -276,7 +273,7 @@ func TestDeploymentEnvMatchesSDKAndRunnerContract(t *testing.T) {
 	assert.Equal(t, ":9090", envMap["MM_PLUGIN_PROBE_ADDR"])
 	assert.Equal(t, "https://mm-core-gateway.mattermost.svc:8444", envMap["MM_CORE_GATEWAY_URL"])
 	assert.Equal(t, "mm-core-gateway.mattermost.svc", envMap["MM_CORE_GATEWAY_SAN"])
-	assert.Equal(t, "own_tables", envMap["MM_PLUGIN_DB_TIER"])
+	assert.Equal(t, "own_tables", envMap["MM_PLUGIN_DB_ACCESS"])
 
 	// Legacy drifted names must never reappear.
 	assert.NotContains(t, envMap, "MM_PLUGIN_METRICS_ADDR")

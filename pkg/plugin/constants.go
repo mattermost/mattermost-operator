@@ -57,7 +57,7 @@ const (
 	EnvPluginDBDSNFile           = pluginv2contract.EnvDBDSNFile
 	EnvPluginDBReplicaDSNFile    = "MM_PLUGIN_DB_REPLICA_DSN_FILE"
 	EnvPluginDBSessionDSNFile    = "MM_PLUGIN_DB_SESSION_DSN_FILE"
-	EnvPluginDBTier              = pluginv2contract.EnvDBTier
+	EnvPluginDBAccess            = pluginv2contract.EnvDBAccess
 	EnvPluginDBIsolation         = pluginv2contract.EnvDBIsolation
 	EnvPluginLegacySharedDBOptIn = "MM_PLUGIN_LEGACY_SHARED_DB_OPT_IN"
 	EnvPluginSecretsDir          = "MM_PLUGIN_SECRETS_DIR"

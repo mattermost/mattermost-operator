@@ -171,7 +171,7 @@ func BuildDeploymentWithImages(p *mmv2alpha1.MattermostPlugin, tlsSecretName, db
 		env = append(env,
 			corev1.EnvVar{Name: EnvPluginDBDSNFile, Value: PrimaryDSNFile},
 			corev1.EnvVar{Name: EnvPluginDBPoolerMode, Value: string(poolerMode)},
-			corev1.EnvVar{Name: EnvPluginDBTier, Value: string(p.EffectiveDatabaseTier())},
+			corev1.EnvVar{Name: EnvPluginDBAccess, Value: string(p.DatabaseAccess())},
 		)
 		if isRunner && p.Spec.Database.LegacySharedOptIn {
 			env = append(env, corev1.EnvVar{Name: EnvPluginLegacySharedDBOptIn, Value: "true"})
@@ -277,7 +277,7 @@ func BuildDeploymentWithImages(p *mmv2alpha1.MattermostPlugin, tlsSecretName, db
 		EnvPluginDBDSNFile:           {},
 		EnvPluginDBReplicaDSNFile:    {},
 		EnvPluginDBSessionDSNFile:    {},
-		EnvPluginDBTier:              {},
+		EnvPluginDBAccess:            {},
 		EnvPluginDBIsolation:         {},
 		EnvPluginLegacySharedDBOptIn: {},
 		EnvPluginSecretsDir:          {},

@@ -8,7 +8,7 @@ require (
 	github.com/go-logr/logr v1.4.4
 	github.com/lib/pq v1.12.3
 	github.com/mattermost/blubr v0.1.0
-	github.com/mattermost/mattermost/server/public/pluginv2 v0.0.0-20261221215105-6df25dd09b03
+	github.com/mattermost/mattermost/server/public/pluginv2 v0.0.0-20261222200657-c623657c6309
 	github.com/mattn/goveralls v0.0.12
 	github.com/mikefarah/yq/v3 v3.0.0-20201202084205-8846255d1c37
 	github.com/minio/minio-operator v0.0.0-20200214142425-158e343f1f19

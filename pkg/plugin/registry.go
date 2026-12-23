@@ -38,29 +38,31 @@ type RegistryStaticFilter struct {
 // RegistryEntry matches Core's registry.PluginEntry YAML schema so Operator-rendered
 // registry.yaml ConfigMaps unmarshal losslessly into Core's StaticYAMLRegistry.
 type RegistryEntry struct {
-	PluginID                           string                          `json:"plugin_id"`
-	Placement                          mmv2alpha1.PluginPlacement      `json:"placement"`
-	Runtime                            mmv2alpha1.PluginRuntime        `json:"runtime,omitempty"`
-	ProtocolVersion                    int                             `json:"protocol_version,omitempty"`
-	Namespace                          string                          `json:"namespace,omitempty"`
-	ServiceName                        string                          `json:"service_name,omitempty"`
-	Port                               int32                           `json:"port,omitempty"`
-	Endpoints                          []string                        `json:"endpoints,omitempty"`
-	BridgeSchemaVersion                string                          `json:"bridge_schema_version,omitempty"`
-	StaticFilters                      map[string]RegistryStaticFilter `json:"static_filters,omitempty"`
-	ConsentApproved                    bool                            `json:"consent_approved,omitempty"`
-	LegacySharedDBOptIn                bool                            `json:"legacy_shared_db_opt_in,omitempty"`
-	Privileged                         bool                            `json:"privileged,omitempty"`
-	PrivilegedApproved                 bool                            `json:"privileged_approved,omitempty"`
-	ManagedBy                          string                          `json:"managed_by,omitempty"`
-	DatabaseTier                       string                          `json:"database_tier,omitempty"`
-	PermissionsSHA256                  string                          `json:"permissions_sha256,omitempty"`
-	Scopes                             []string                        `json:"scopes,omitempty"`
-	AllowedFilestorePrefixes           []string                        `json:"allowed_filestore_prefixes,omitempty"`
-	QPSLimit                           int                             `json:"qps_limit,omitempty"`
-	Hooks                              []string                        `json:"hooks,omitempty"`
-	DeclaredSecretKeys                 []string                        `json:"declared_secret_keys,omitempty"`
-	SkipDeactivateOnPlacementMigration bool                            `json:"skip_deactivate_on_placement_migration,omitempty"`
+	PluginID            string                          `json:"plugin_id"`
+	Placement           mmv2alpha1.PluginPlacement      `json:"placement"`
+	Runtime             mmv2alpha1.PluginRuntime        `json:"runtime,omitempty"`
+	ProtocolVersion     int                             `json:"protocol_version,omitempty"`
+	Namespace           string                          `json:"namespace,omitempty"`
+	ServiceName         string                          `json:"service_name,omitempty"`
+	Port                int32                           `json:"port,omitempty"`
+	Endpoints           []string                        `json:"endpoints,omitempty"`
+	BridgeSchemaVersion string                          `json:"bridge_schema_version,omitempty"`
+	StaticFilters       map[string]RegistryStaticFilter `json:"static_filters,omitempty"`
+	ConsentApproved     bool                            `json:"consent_approved,omitempty"`
+	LegacySharedDBOptIn bool                            `json:"legacy_shared_db_opt_in,omitempty"`
+	// Privileged means all_tables only, not the whole Privileged risk tier: Core derives the
+	// isolation level, and with it the permissions hash, from this field.
+	Privileged                         bool     `json:"privileged,omitempty"`
+	PrivilegedApproved                 bool     `json:"privileged_approved,omitempty"`
+	ManagedBy                          string   `json:"managed_by,omitempty"`
+	DatabaseAccess                     string   `json:"database_access,omitempty"`
+	PermissionsSHA256                  string   `json:"permissions_sha256,omitempty"`
+	Scopes                             []string `json:"scopes,omitempty"`
+	AllowedFilestorePrefixes           []string `json:"allowed_filestore_prefixes,omitempty"`
+	QPSLimit                           int      `json:"qps_limit,omitempty"`
+	Hooks                              []string `json:"hooks,omitempty"`
+	DeclaredSecretKeys                 []string `json:"declared_secret_keys,omitempty"`
+	SkipDeactivateOnPlacementMigration bool     `json:"skip_deactivate_on_placement_migration,omitempty"`
 }
 
 // RegistryDocument is the top-level structure rendered into registry.yaml.
@@ -121,11 +123,11 @@ func BuildRegistryConfigMap(mm *mmv1beta.Mattermost, plugins []mmv2alpha1.Matter
 			BridgeSchemaVersion:                p.Spec.BridgeSchemaVersion,
 			StaticFilters:                      staticFilters,
 			ConsentApproved:                    p.Status.State != mmv2alpha1.PluginStateApprovalRequired,
-			LegacySharedDBOptIn:                p.Spec.Database.LegacySharedOptIn,
-			Privileged:                         p.EffectiveDatabaseTier() == mmv2alpha1.PluginDatabaseTierPrivileged,
+			LegacySharedDBOptIn:                p.Spec.Database.LegacySharedOptIn && runtime == mmv2alpha1.PluginRuntimeRunner,
+			Privileged:                         p.DatabaseAccess() == mmv2alpha1.PluginDatabaseAccessAllTables,
 			PrivilegedApproved:                 p.Spec.PrivilegedApproved,
 			ManagedBy:                          managedBy,
-			DatabaseTier:                       string(p.EffectiveDatabaseTier()),
+			DatabaseAccess:                     string(p.DatabaseAccess()),
 			PermissionsSHA256:                  p.Spec.PermissionsSHA256,
 			Scopes:                             parseAPIScopes(p),
 			SkipDeactivateOnPlacementMigration: skipDeactivate,

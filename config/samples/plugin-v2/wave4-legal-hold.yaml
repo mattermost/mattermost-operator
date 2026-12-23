@@ -13,7 +13,8 @@ spec:
   privilegedApproved: true
   replicas: 1
   database:
-    tier: privileged
+    # Core must not connect to PostgreSQL as a superuser or as the RDS master user.
+    access: all_tables
     poolerMode: direct
     maxOpenConns: 8
     provisioner:

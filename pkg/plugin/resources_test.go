@@ -91,7 +91,7 @@ func TestBuildDeploymentNoDSNByDefault(t *testing.T) {
 func TestBuildDeploymentWithDBAndSecretRefs(t *testing.T) {
 	p := samplePlugin("com.mattermost.weave")
 	p.Spec.Runtime = mmv2alpha1.PluginRuntimeNative
-	p.Spec.Database.Tier = mmv2alpha1.PluginDatabaseTierOwnTables
+	p.Spec.Database.Access = mmv2alpha1.PluginDatabaseAccessOwnTables
 	p.Spec.Database.PoolerMode = mmv2alpha1.PluginPoolerModeTransaction
 	p.Spec.SecretRefs = []corev1.LocalObjectReference{{Name: "weave-encryption-key"}}
 	p.Spec.Proxy = &mmv2alpha1.PluginProxySpec{
@@ -121,7 +121,7 @@ func TestBuildNetworkPolicyModesAndExclusions(t *testing.T) {
 		BlockPrivateDefault: boolPtr(false),
 		CorePostgresCIDRs:   []string{"10.10.1.5/32"},
 		CoreValkeyCIDRs:     []string{"10.10.2.8/32"},
-		DatabaseCIDRs:       []string{"10.10.1.5/32"}, // Must be ignored because tier == none!
+		DatabaseCIDRs:       []string{"10.10.1.5/32"}, // Must be ignored without database access!
 	}
 	np := BuildNetworkPolicy(p)
 	require.NotNil(t, np)
@@ -151,7 +151,7 @@ func TestBuildNetworkPolicyModesAndExclusions(t *testing.T) {
 	assert.True(t, foundExceptValkey, "Core Valkey CIDR must be in ipBlock.except even when blockPrivateDefault=false")
 
 	// 2. Tier 1 own_tables plugin: allows :5432 to DatabaseCIDRs only, still never :6379.
-	p.Spec.Database.Tier = mmv2alpha1.PluginDatabaseTierOwnTables
+	p.Spec.Database.Access = mmv2alpha1.PluginDatabaseAccessOwnTables
 	npDB := BuildNetworkPolicy(p)
 	foundDBPort := false
 	for _, rule := range npDB.Spec.Egress {
@@ -251,17 +251,16 @@ func TestBuildRegistryConfigMapEndpointsAndScopes(t *testing.T) {
 func TestBuildProvisionerJob(t *testing.T) {
 	p := samplePlugin("com.mattermost.weave")
 	p.Spec.Runtime = mmv2alpha1.PluginRuntimeNative
-	p.Spec.Database.Tier = mmv2alpha1.PluginDatabaseTierNone
 	assert.False(t, NeedsProvisionerJob(p))
-	assert.Nil(t, BuildProvisionerJob(p, 1))
+	assert.Nil(t, BuildProvisionerJob(p, 1, "a"))
 
-	p.Spec.Database.Tier = mmv2alpha1.PluginDatabaseTierOwnTables
+	p.Spec.Database.Access = mmv2alpha1.PluginDatabaseAccessOwnTables
 	p.Spec.Database.Provisioner = &mmv2alpha1.PluginProvisionerSpec{
 		Image:            "mattermost/plugin-db-provisioner:v2.0.0",
 		CoreDBSecretName: "mm-prod-db",
 	}
 	assert.True(t, NeedsProvisionerJob(p))
-	job := BuildProvisionerJob(p, 1)
+	job := BuildProvisionerJob(p, 1, "a")
 	require.NotNil(t, job)
 	assert.Equal(t, mmv2alpha1.ResourceName(p.Spec.PluginID)+"-provision-g1", job.Name)
 
@@ -273,7 +272,7 @@ func TestBuildProvisionerJob(t *testing.T) {
 func TestBuildDeploymentMultiDSNAndCredentialHelperSidecar(t *testing.T) {
 	p := samplePlugin("com.mattermost.agents")
 	p.Spec.Runtime = mmv2alpha1.PluginRuntimeNative
-	p.Spec.Database.Tier = mmv2alpha1.PluginDatabaseTierOwnTables
+	p.Spec.Database.Access = mmv2alpha1.PluginDatabaseAccessOwnTables
 	p.Spec.Database.ReplicaDsnEnabled = true
 	p.Spec.Database.SessionDsnEnabled = true
 	p.Spec.Database.CredentialHelper = &mmv2alpha1.PluginCredentialHelperSpec{

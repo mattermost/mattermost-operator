@@ -38,10 +38,7 @@ const (
 	generatedPassSize = 32
 )
 
-var (
-	pgSlugPattern  = regexp.MustCompile(`^[a-z][a-z0-9_]{0,19}$`)
-	pgIdentPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}$`)
-)
+var pgSlugPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,19}$`)
 
 // Config holds the MM_PROVISION_* inputs injected by BuildProvisionerActionJob.
 type Config struct {
@@ -49,7 +46,8 @@ type Config struct {
 	Slot            string
 	PluginID        string
 	PGSlug          string
-	DBTier          string
+	DBAccess        mmv2alpha1.PluginDatabaseAccess
+	OwnSchema       bool // false for v1 plugins, whose tables are in Core's schema
 	TargetSecret    string
 	TargetNamespace string
 	MaxOpenConns    int
@@ -70,12 +68,17 @@ func ConfigFromEnv() (Config, error) {
 	}
 
 	env := func(key string) string { return strings.TrimSpace(os.Getenv(key)) }
+	ownSchema, err := strconv.ParseBool(env("MM_PROVISION_OWN_SCHEMA"))
+	if err != nil {
+		return Config{}, fmt.Errorf("invalid MM_PROVISION_OWN_SCHEMA: %w", err)
+	}
 	cfg := Config{
 		Action:          env("MM_PROVISION_ACTION"),
 		Slot:            env("MM_PROVISION_SLOT"),
 		PluginID:        env("MM_PROVISION_PLUGIN_ID"),
 		PGSlug:          env("MM_PROVISION_PG_SLUG"),
-		DBTier:          env("MM_PROVISION_DB_TIER"),
+		DBAccess:        mmv2alpha1.PluginDatabaseAccess(env("MM_PROVISION_DB_ACCESS")),
+		OwnSchema:       ownSchema,
 		TargetSecret:    env("MM_PROVISION_TARGET_SECRET"),
 		TargetNamespace: env("MM_PROVISION_TARGET_NAMESPACE"),
 		MaxOpenConns:    maxConns,
@@ -100,6 +103,15 @@ func (c Config) Validate() error {
 	if !pgSlugPattern.MatchString(c.PGSlug) {
 		return fmt.Errorf("invalid MM_PROVISION_PG_SLUG %q", c.PGSlug)
 	}
+	switch c.DBAccess {
+	case mmv2alpha1.PluginDatabaseAccessOwnTables:
+		if !c.OwnSchema {
+			return errors.New("MM_PROVISION_DB_ACCESS own_tables requires MM_PROVISION_OWN_SCHEMA=true")
+		}
+	case mmv2alpha1.PluginDatabaseAccessAllTables:
+	default:
+		return fmt.Errorf("unsupported MM_PROVISION_DB_ACCESS %q (expected own_tables or all_tables)", c.DBAccess)
+	}
 	if c.CoreDBDSN == "" {
 		return errors.New("MM_PROVISION_CORE_DB_DSN is required")
 	}
@@ -113,11 +125,14 @@ func (c Config) Validate() error {
 
 // Gatekeeper abstracts the mm_provision SQL calls and role adoption for testability.
 type Gatekeeper interface {
-	Ensure(ctx context.Context, slug string, connLimit int) (ownerRole string, err error)
-	GrantPrivileged(ctx context.Context, slug string) error
+	Ensure(ctx context.Context, slug string, connLimit int, ownSchema bool) (ownerRole string, err error)
+	// GrantPrivileged returns the role that the plugin's logins must adopt.
+	GrantPrivileged(ctx context.Context, slug string) (role string, err error)
+	// RevokePrivileged does nothing if the plugin does not have Core's role.
+	RevokePrivileged(ctx context.Context, slug, ownerRole string) error
 	SetLogin(ctx context.Context, slug, slot, scramVerifier string, connLimit int) (loginRole string, err error)
 	DisableLogin(ctx context.Context, slug, slot string) error
-	AdoptLoginRole(ctx context.Context, loginDSN, ownerRole string) error
+	AdoptLoginRole(ctx context.Context, loginDSN, role string) error
 }
 
 // SecretWriter persists the provisioned primary.dsn into the plugin's K8s Secret.
@@ -139,14 +154,18 @@ func Run(ctx context.Context, cfg Config, gk Gatekeeper, secrets SecretWriter) e
 		return gk.DisableLogin(ctx, cfg.PGSlug, cfg.Slot)
 	}
 
-	ownerRole, err := gk.Ensure(ctx, cfg.PGSlug, connLimit)
+	ownerRole, err := gk.Ensure(ctx, cfg.PGSlug, connLimit, cfg.OwnSchema)
 	if err != nil {
 		return fmt.Errorf("mm_provision.plugin_ensure: %w", err)
 	}
-	if cfg.Action == pluginres.ProvisionerActionEnsure && cfg.DBTier == string(mmv2alpha1.PluginDatabaseTierPrivileged) {
-		if grantErr := gk.GrantPrivileged(ctx, cfg.PGSlug); grantErr != nil {
-			return fmt.Errorf("mm_provision.plugin_grant_privileged: %w", grantErr)
+	// Rotation grants again too, because each new login must adopt the role that the grant returns.
+	role := ownerRole
+	if cfg.DBAccess == mmv2alpha1.PluginDatabaseAccessAllTables {
+		if role, err = gk.GrantPrivileged(ctx, cfg.PGSlug); err != nil {
+			return fmt.Errorf("mm_provision.plugin_grant_privileged: %w", err)
 		}
+	} else if err = gk.RevokePrivileged(ctx, cfg.PGSlug, ownerRole); err != nil {
+		return fmt.Errorf("mm_provision.plugin_revoke_privileged: %w", err)
 	}
 
 	password, err := generatePassword()
@@ -168,7 +187,7 @@ func Run(ctx context.Context, cfg Config, gk Gatekeeper, secrets SecretWriter) e
 		return fmt.Errorf("build plugin login DSN: %w", err)
 	}
 
-	if err := gk.AdoptLoginRole(ctx, loginDSN, ownerRole); err != nil {
+	if err := gk.AdoptLoginRole(ctx, loginDSN, role); err != nil {
 		return fmt.Errorf("adopt login role: %w", err)
 	}
 
@@ -232,14 +251,33 @@ func NewPostgresGatekeeper(db *sql.DB) *PostgresGatekeeper {
 	return &PostgresGatekeeper{db: db}
 }
 
-func (g *PostgresGatekeeper) Ensure(ctx context.Context, slug string, connLimit int) (string, error) {
+func (g *PostgresGatekeeper) Ensure(ctx context.Context, slug string, connLimit int, ownSchema bool) (string, error) {
 	var ownerRole string
-	err := g.db.QueryRowContext(ctx, `SELECT mm_provision.plugin_ensure($1, $2)`, slug, connLimit).Scan(&ownerRole)
+	err := g.db.QueryRowContext(ctx, `SELECT mm_provision.plugin_ensure($1, $2, p_own_schema => $3)`, slug, connLimit, ownSchema).Scan(&ownerRole)
 	return ownerRole, err
 }
 
-func (g *PostgresGatekeeper) GrantPrivileged(ctx context.Context, slug string) error {
-	_, err := g.db.ExecContext(ctx, `SELECT mm_provision.plugin_grant_privileged($1)`, slug)
+func (g *PostgresGatekeeper) GrantPrivileged(ctx context.Context, slug string) (string, error) {
+	var role string
+	if err := g.db.QueryRowContext(ctx, `SELECT mm_provision.plugin_grant_privileged($1)`, slug).Scan(&role); err != nil {
+		return "", err
+	}
+	if role == "" {
+		return "", errors.New("no role returned; run Core's current mm_provision_bootstrap.sql again")
+	}
+	return role, nil
+}
+
+func (g *PostgresGatekeeper) RevokePrivileged(ctx context.Context, slug, ownerRole string) error {
+	// The owner role is a member of no role but Core's.
+	var granted bool
+	if err := g.db.QueryRowContext(ctx,
+		`SELECT EXISTS (SELECT 1 FROM pg_auth_members m JOIN pg_roles r ON r.oid = m.member WHERE r.rolname = $1)`,
+		ownerRole,
+	).Scan(&granted); err != nil || !granted {
+		return err
+	}
+	_, err := g.db.ExecContext(ctx, `SELECT mm_provision.plugin_revoke_privileged($1)`, slug)
 	return err
 }
 
@@ -257,12 +295,9 @@ func (g *PostgresGatekeeper) DisableLogin(ctx context.Context, slug, slot string
 	return err
 }
 
-// AdoptLoginRole binds the login role to ownerRole in the current database and verifies
-// on a fresh connection that current_user resolves to ownerRole (matching Core's dbprov.AdoptLoginRole).
-func (g *PostgresGatekeeper) AdoptLoginRole(ctx context.Context, loginDSN, ownerRole string) error {
-	if !pgIdentPattern.MatchString(ownerRole) {
-		return fmt.Errorf("invalid owner role identifier %q", ownerRole)
-	}
+// AdoptLoginRole binds the login role to role in the current database and verifies
+// on a fresh connection that current_user resolves to role (matching Core's dbprov.AdoptLoginRole).
+func (g *PostgresGatekeeper) AdoptLoginRole(ctx context.Context, loginDSN, role string) error {
 	db, err := sql.Open("postgres", loginDSN)
 	if err != nil {
 		return err
@@ -275,7 +310,8 @@ func (g *PostgresGatekeeper) AdoptLoginRole(ctx context.Context, loginDSN, owner
 	}
 	defer conn.Close()
 
-	if _, execErr := conn.ExecContext(ctx, `RESET ROLE`); execErr != nil {
+	// RESET ROLE would go back to the role adopted before.
+	if _, execErr := conn.ExecContext(ctx, `SET ROLE NONE`); execErr != nil {
 		return execErr
 	}
 	if _, execErr := conn.ExecContext(ctx, `SET default_transaction_read_only = off`); execErr != nil {
@@ -288,7 +324,7 @@ func (g *PostgresGatekeeper) AdoptLoginRole(ctx context.Context, loginDSN, owner
 	if _, execErr := conn.ExecContext(ctx, fmt.Sprintf(
 		`ALTER ROLE CURRENT_USER IN DATABASE %s SET role = %s`,
 		pq.QuoteIdentifier(dbName),
-		pq.QuoteIdentifier(ownerRole),
+		pq.QuoteIdentifier(role),
 	)); execErr != nil {
 		return execErr
 	}
@@ -304,8 +340,8 @@ func (g *PostgresGatekeeper) AdoptLoginRole(ctx context.Context, loginDSN, owner
 	if err := verifyDB.QueryRowContext(ctx, `SELECT current_user`).Scan(&curUser); err != nil {
 		return err
 	}
-	if curUser != ownerRole {
-		return fmt.Errorf("adopt verification failed: current_user=%q expected=%q", curUser, ownerRole)
+	if curUser != role {
+		return fmt.Errorf("adopt verification failed: current_user=%q expected=%q", curUser, role)
 	}
 	return nil
 }

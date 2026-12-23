@@ -91,16 +91,17 @@ func TestMattermostPluginHelpers(t *testing.T) {
 	assert.Equal(t, int32(1), p.EffectiveMaxReplicas())
 	assert.Equal(t, PluginPlacementRemote, p.EffectivePlacement())
 	assert.Equal(t, PluginRuntimeRunner, p.EffectiveRuntime())
-	assert.Equal(t, PluginDatabaseTierNone, p.EffectiveDatabaseTier())
+	assert.Empty(t, p.DatabaseAccess())
 	assert.False(t, p.RequiresDatabase())
 
 	// LegacySharedOptIn enables DB only for Mode 2 runner.
 	p.Spec.Database.LegacySharedOptIn = true
+	assert.Equal(t, PluginDatabaseAccessAllTables, p.DatabaseAccess())
 	assert.True(t, p.RequiresDatabase())
 
 	p.Spec.Runtime = PluginRuntimeNative
 	assert.False(t, p.RequiresDatabase())
 
-	p.Spec.Database.Tier = PluginDatabaseTierOwnTables
+	p.Spec.Database.Access = PluginDatabaseAccessOwnTables
 	assert.True(t, p.RequiresDatabase())
 }

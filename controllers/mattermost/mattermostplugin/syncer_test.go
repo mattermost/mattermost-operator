@@ -429,7 +429,7 @@ func TestIsImageRegistryAllowed(t *testing.T) {
 	assert.False(t, IsImageRegistryAllowed("evil.io/mattermost/plugin:v1", []string{"ghcr.io/mattermost"}))
 }
 
-func TestPrivilegedDBTierApprovalEnforcement(t *testing.T) {
+func TestAllTablesApprovalEnforcement(t *testing.T) {
 	scheme := newTestScheme(t)
 	mm, caSecret, caBundle := setupSyncerTestFixtures(t)
 	k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&mmv2alpha1.MattermostPlugin{}).WithObjects(mm, caSecret).Build()
@@ -446,7 +446,7 @@ func TestPrivilegedDBTierApprovalEnforcement(t *testing.T) {
 					Source:             SourceBundle,
 					BundleURL:          "https://mm-core-gateway.mattermost.svc:8444/v2/operator/bundles/priv.tar.gz",
 					BundleSHA256:       sha,
-					DatabaseTier:       mmv2alpha1.PluginDatabaseTierPrivileged,
+					DatabaseAccess:     mmv2alpha1.PluginDatabaseAccessAllTables,
 					PrivilegedApproved: approved.Load(),
 					Replicas:           1,
 				},
@@ -472,7 +472,7 @@ func TestPrivilegedDBTierApprovalEnforcement(t *testing.T) {
 	require.NoError(t, syncer.SyncInstallation(ctx, mm))
 	cr := &mmv2alpha1.MattermostPlugin{}
 	require.NoError(t, k8sClient.Get(ctx, crKey, cr))
-	assert.Equal(t, mmv2alpha1.PluginDatabaseTierPrivileged, cr.Spec.Database.Tier)
+	assert.Equal(t, mmv2alpha1.PluginDatabaseAccessAllTables, cr.Spec.Database.Access)
 	assert.False(t, cr.Spec.PrivilegedApproved, "Syncer must never auto-approve privileged plugins")
 
 	_, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: crKey})
@@ -483,7 +483,7 @@ func TestPrivilegedDBTierApprovalEnforcement(t *testing.T) {
 	privCond := meta.FindStatusCondition(cr.Status.Conditions, ConditionPrivilegedApprovalRequired)
 	require.NotNil(t, privCond)
 	assert.Equal(t, metav1.ConditionTrue, privCond.Status)
-	assert.Contains(t, privCond.Message, "read and write all Core tables")
+	assert.Contains(t, privCond.Message, "all_tables")
 
 	err = k8sClient.Get(ctx, crKey, &appsv1.Deployment{})
 	assert.True(t, k8sErrors.IsNotFound(err), "Unapproved privileged plugin must not deploy pods")
@@ -516,13 +516,14 @@ func TestDesiredStateSyncerV1AndV2RuntimeRouting(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(DesiredPluginsResponse{
 			Plugins: []DesiredPlugin{
 				{
-					PluginID:        "com.mattermost.unmodified-v1",
-					Enabled:         true,
-					Source:          SourceBundle,
-					ProtocolVersion: 1,
-					BundleURL:       "https://mm-core-gateway.mattermost.svc:8444/v2/operator/bundles/v1.tar.gz",
-					BundleSHA256:    sha,
-					Replicas:        1,
+					PluginID:           "com.mattermost.unmodified-v1",
+					Enabled:            true,
+					Source:             SourceBundle,
+					ProtocolVersion:    1,
+					BundleURL:          "https://mm-core-gateway.mattermost.svc:8444/v2/operator/bundles/v1.tar.gz",
+					BundleSHA256:       sha,
+					PrivilegedApproved: true,
+					Replicas:           1,
 				},
 				{
 					PluginID:        "com.mattermost.native-v2",

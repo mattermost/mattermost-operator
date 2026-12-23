@@ -16,7 +16,7 @@ import (
 func TestValidateDatabaseBudget(t *testing.T) {
 	p := samplePlugin("com.mattermost.weave")
 	p.Spec.Runtime = mmv2alpha1.PluginRuntimeNative
-	p.Spec.Database.Tier = mmv2alpha1.PluginDatabaseTierOwnTables
+	p.Spec.Database.Access = mmv2alpha1.PluginDatabaseAccessOwnTables
 	p.Spec.Replicas = int32Ptr(2)
 	p.Spec.MaxReplicas = int32Ptr(4)
 
@@ -44,7 +44,7 @@ func TestRotationStateMachine(t *testing.T) {
 	t0 := time.Now().UTC().Truncate(time.Second)
 	p := samplePlugin("com.mattermost.weave")
 	p.Spec.Runtime = mmv2alpha1.PluginRuntimeNative
-	p.Spec.Database.Tier = mmv2alpha1.PluginDatabaseTierOwnTables
+	p.Spec.Database.Access = mmv2alpha1.PluginDatabaseAccessOwnTables
 	p.Spec.Database.RotationGeneration = 2
 
 	cur := mmv2alpha1.PluginDatabaseStatus{

@@ -57,7 +57,7 @@ func TestValidateDigestPinned(t *testing.T) {
 func TestValidateConsent(t *testing.T) {
 	validHash := strings.Repeat("b", 64)
 
-	// Mode 2 default runner with tier: none requires no extra consent.
+	// Mode 2 default runner requires no extra consent.
 	p := samplePlugin("github")
 	assert.Empty(t, ValidateConsent(p))
 
@@ -71,15 +71,47 @@ func TestValidateConsent(t *testing.T) {
 	p.Spec.PermissionsSHA256 = validHash
 	assert.Empty(t, ValidateConsent(p))
 
-	// Narrowed 3-tier DB vocabulary: none, own_tables, privileged (privileged is gated by spec.privilegedApproved in reconciler).
-	p.Spec.Database.Tier = mmv2alpha1.PluginDatabaseTierPrivileged
+	// spec.privilegedApproved gates all_tables in the reconciler.
+	p.Spec.Database.Access = mmv2alpha1.PluginDatabaseAccessAllTables
 	assert.Empty(t, ValidateConsent(p))
+}
 
-	// Discouraged shared-role fallback requires db:shared_role acknowledgement.
-	p.Spec.Database.Tier = mmv2alpha1.PluginDatabaseTierOwnTables
-	p.Spec.Database.SharedRoleOptIn = true
-	assert.Contains(t, ValidateConsent(p), CapabilityDBSharedRole)
+func TestValidateDatabaseAccess(t *testing.T) {
+	p := samplePlugin("github")
+	assert.NoError(t, ValidateDatabaseAccess(p))
+	p.Spec.Database.Access = mmv2alpha1.PluginDatabaseAccessAllTables
+	assert.NoError(t, ValidateDatabaseAccess(p))
+	p.Spec.Database.Access = mmv2alpha1.PluginDatabaseAccessOwnTables
+	assert.ErrorContains(t, ValidateDatabaseAccess(p), "requires runtime native")
+	p.Spec.Runtime = mmv2alpha1.PluginRuntimeNative
+	assert.NoError(t, ValidateDatabaseAccess(p))
+}
 
-	p.Spec.AcknowledgedCapabilities = []string{CapabilityDBSharedRole}
-	assert.Empty(t, ValidateConsent(p))
+func TestPrivilegedReason(t *testing.T) {
+	const native, runner = mmv2alpha1.PluginRuntimeNative, mmv2alpha1.PluginRuntimeRunner
+	for name, tc := range map[string]struct {
+		runtime    mmv2alpha1.PluginRuntime
+		access     mmv2alpha1.PluginDatabaseAccess
+		placement  mmv2alpha1.PluginPlacement
+		scopes     string
+		privileged bool
+	}{
+		"native":                 {runtime: native, scopes: "posts:read"},
+		"native own_tables":      {runtime: native, access: mmv2alpha1.PluginDatabaseAccessOwnTables},
+		"native all_tables":      {runtime: native, access: mmv2alpha1.PluginDatabaseAccessAllTables, privileged: true},
+		"native bypass scope":    {runtime: native, scopes: "posts:read,files:read_all_bypass_membership", privileged: true},
+		"native db scope":        {runtime: native, scopes: `["db:privileged"]`, privileged: true},
+		"runner":                 {runtime: runner, privileged: true},
+		"default runtime":        {privileged: true},
+		"in process has no pods": {placement: mmv2alpha1.PluginPlacementInProcess},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := samplePlugin("com.example.demo")
+			p.Spec.Runtime = tc.runtime
+			p.Spec.Placement = tc.placement
+			p.Spec.Database.Access = tc.access
+			p.Annotations = map[string]string{AnnotationAPIScopes: tc.scopes}
+			assert.Equal(t, tc.privileged, PrivilegedReason(p) != "")
+		})
+	}
 }

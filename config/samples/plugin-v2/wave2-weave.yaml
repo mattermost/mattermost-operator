@@ -21,7 +21,7 @@ spec:
   secretRefs:
     - name: weave-master-encryption-key
   database:
-    tier: own_tables
+    access: own_tables
     poolerMode: transaction
     maxOpenConns: 24
     provisioner:

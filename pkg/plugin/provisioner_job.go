@@ -14,6 +14,15 @@ import (
 	mmv2alpha1 "github.com/mattermost/mattermost-operator/apis/mattermost/v2alpha1"
 )
 
+// AnnotationProvisionedFor records on a Provisioner Job what ProvisionedFor returned for it.
+const AnnotationProvisionedFor = "mattermost.com/provisioned-for"
+
+// ProvisionedFor identifies the roles and grants the plugin needs. When it changes, the plugin
+// must be provisioned again.
+func ProvisionedFor(p *mmv2alpha1.MattermostPlugin) string {
+	return fmt.Sprintf("%s/%s", p.EffectiveRuntime(), p.DatabaseAccess())
+}
+
 // NeedsProvisionerJob reports whether the Operator must provision the plugin database itself,
 // i.e. the plugin needs one and no pre-provisioned or external DSN Secret was given.
 func NeedsProvisionerJob(p *mmv2alpha1.MattermostPlugin) bool {
@@ -24,8 +33,8 @@ func NeedsProvisionerJob(p *mmv2alpha1.MattermostPlugin) bool {
 
 // BuildProvisionerJob builds the Job for initial provisioning. Running it as a Job keeps
 // Core free of any Kubernetes RBAC.
-func BuildProvisionerJob(p *mmv2alpha1.MattermostPlugin, generation int64) *batchv1.Job {
-	return BuildProvisionerActionJob(p, generation, ProvisionerActionEnsure, "a")
+func BuildProvisionerJob(p *mmv2alpha1.MattermostPlugin, generation int64, slot string) *batchv1.Job {
+	return BuildProvisionerActionJob(p, generation, ProvisionerActionEnsure, slot)
 }
 
 // BuildProvisionerActionJob builds a Provisioner Job for one gatekeeper action: ensure
@@ -49,7 +58,8 @@ func BuildProvisionerActionJob(p *mmv2alpha1.MattermostPlugin, generation int64,
 		{Name: "MM_PROVISION_SLOT", Value: slot},
 		{Name: "MM_PROVISION_PLUGIN_ID", Value: p.Spec.PluginID},
 		{Name: "MM_PROVISION_PG_SLUG", Value: mmv2alpha1.PGSlug(p.Spec.PluginID)},
-		{Name: "MM_PROVISION_DB_TIER", Value: string(p.EffectiveDatabaseTier())},
+		{Name: "MM_PROVISION_DB_ACCESS", Value: string(p.DatabaseAccess())},
+		{Name: "MM_PROVISION_OWN_SCHEMA", Value: strconv.FormatBool(p.EffectiveRuntime() == mmv2alpha1.PluginRuntimeNative)},
 		{Name: "MM_PROVISION_TARGET_SECRET", Value: mmv2alpha1.DBSecretName(p.Spec.PluginID)},
 		{Name: "MM_PROVISION_TARGET_NAMESPACE", Value: p.Namespace},
 		{Name: "MM_PROVISION_MAX_OPEN_CONNS", Value: strconv.FormatInt(int64(p.Spec.Database.MaxOpenConns), 10)},
@@ -71,9 +81,10 @@ func BuildProvisionerActionJob(p *mmv2alpha1.MattermostPlugin, generation int64,
 
 	return &batchv1.Job{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      jobName,
-			Namespace: p.Namespace,
-			Labels:    labels,
+			Name:        jobName,
+			Namespace:   p.Namespace,
+			Labels:      labels,
+			Annotations: map[string]string{AnnotationProvisionedFor: ProvisionedFor(p)},
 		},
 		Spec: batchv1.JobSpec{
 			BackoffLimit:            &backoffLimit,

@@ -15,8 +15,6 @@ spec:
     MessageWillBePosted:
       messageContains:
         - "github.com/"
-  database:
-    tier: none
   networkPolicy:
     egress:
       additionalHosts:

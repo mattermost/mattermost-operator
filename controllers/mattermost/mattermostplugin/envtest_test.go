@@ -94,10 +94,11 @@ func TestMattermostPluginEnvtestE2E(t *testing.T) {
 	invalidPlugin := &mmv2alpha1.MattermostPlugin{
 		ObjectMeta: metav1.ObjectMeta{Name: "invalid-zero", Namespace: ns.Name},
 		Spec: mmv2alpha1.MattermostPluginSpec{
-			PluginID:      "invalid",
-			MattermostRef: corev1.LocalObjectReference{Name: "mm-e2e"},
-			Image:         "mattermost/plugin-runner:v10.0.0",
-			Replicas:      &zero,
+			PluginID:           "invalid",
+			MattermostRef:      corev1.LocalObjectReference{Name: "mm-e2e"},
+			Image:              "mattermost/plugin-runner:v10.0.0",
+			PrivilegedApproved: true,
+			Replicas:           &zero,
 		},
 	}
 	require.Error(t, k8sClient.Create(ctx, invalidPlugin), "CRD OpenAPI validation must reject replicas=0")
@@ -126,13 +127,14 @@ func TestMattermostPluginEnvtestE2E(t *testing.T) {
 			},
 		},
 		Spec: mmv2alpha1.MattermostPluginSpec{
-			PluginID:         "github",
-			MattermostRef:    corev1.LocalObjectReference{Name: mm.Name},
-			Placement:        mmv2alpha1.PluginPlacementRemote,
-			Runtime:          mmv2alpha1.PluginRuntimeRunner,
-			Image:            "mattermost/plugin-runner:sha-e2e-001",
-			ServerVersionSHA: "sha-e2e-001",
-			Replicas:         int32Ptr(1),
+			PluginID:           "github",
+			MattermostRef:      corev1.LocalObjectReference{Name: mm.Name},
+			Placement:          mmv2alpha1.PluginPlacementRemote,
+			Runtime:            mmv2alpha1.PluginRuntimeRunner,
+			Image:              "mattermost/plugin-runner:sha-e2e-001",
+			PrivilegedApproved: true,
+			ServerVersionSHA:   "sha-e2e-001",
+			Replicas:           int32Ptr(1),
 			StaticFilters: map[string]mmv2alpha1.PluginStaticFilter{
 				"MessageWillBePosted": {MessageContains: []string{"github.com/"}},
 			},
@@ -247,7 +249,7 @@ func TestMattermostPluginEnvtestE2E(t *testing.T) {
 				Revision: "v2.0.0",
 			},
 			Database: mmv2alpha1.PluginDatabaseSpec{
-				Tier:         mmv2alpha1.PluginDatabaseTierOwnTables,
+				Access:       mmv2alpha1.PluginDatabaseAccessOwnTables,
 				MaxOpenConns: 24,
 				Provisioner: &mmv2alpha1.PluginProvisionerSpec{
 					Image:            "mattermost/plugin-db-provisioner:v2.0.0",
@@ -408,7 +410,7 @@ func TestMattermostPluginEnvtestE2E(t *testing.T) {
 				BundleSHA256: bundleSHA,
 			},
 			Database: mmv2alpha1.PluginDatabaseSpec{
-				Tier: mmv2alpha1.PluginDatabaseTierPrivileged,
+				Access: mmv2alpha1.PluginDatabaseAccessAllTables,
 			},
 		},
 	}
@@ -451,6 +453,7 @@ func TestMattermostPluginEnvtestE2E(t *testing.T) {
 				BundleURL:    v1BundleURL,
 				BundleSHA256: bundleSHA,
 			},
+			PrivilegedApproved: true,
 		},
 	}
 	require.NoError(t, k8sClient.Create(ctx, v1CR))
@@ -488,22 +491,22 @@ func TestMattermostPluginEnvtestE2E(t *testing.T) {
 	assert.Equal(t, pluginres.MountPathPluginBundle, v1MainEnv[pluginres.EnvLoaderBundleDir])
 	assert.Equal(t, "true", v1MainEnv[pluginres.EnvPluginV1Supervise])
 
-	for _, badTier := range []string{"compliance_views", "all_tables"} {
+	for _, badAccess := range []string{"none", "durable_kv", "privileged", "compliance_views"} {
 		badCR := &mmv2alpha1.MattermostPlugin{
-			ObjectMeta: metav1.ObjectMeta{Name: "bad-tier-" + strings.ReplaceAll(badTier, "_", "-"), Namespace: ns.Name},
+			ObjectMeta: metav1.ObjectMeta{Name: "bad-access-" + strings.ReplaceAll(badAccess, "_", "-"), Namespace: ns.Name},
 			Spec: mmv2alpha1.MattermostPluginSpec{
-				PluginID:      "com.mattermost." + badTier,
+				PluginID:      "com.mattermost." + badAccess,
 				MattermostRef: corev1.LocalObjectReference{Name: mm.Name},
 				Placement:     mmv2alpha1.PluginPlacementRemote,
 				Runtime:       mmv2alpha1.PluginRuntimeRunner,
 				Image:         "mattermost/plugin-runner:sha-e2e-001",
 				Database: mmv2alpha1.PluginDatabaseSpec{
-					Tier: mmv2alpha1.PluginDatabaseTier(badTier),
+					Access: mmv2alpha1.PluginDatabaseAccess(badAccess),
 				},
 			},
 		}
 		err := k8sClient.Create(ctx, badCR)
-		require.Error(t, err, "CRD OpenAPI validation must reject database.tier=%s", badTier)
+		require.Error(t, err, "CRD OpenAPI validation must reject database.access=%s", badAccess)
 	}
 
 	require.NoError(t, k8sClient.Get(ctx, v1ResKey, &v1Dep))
@@ -666,7 +669,6 @@ func TestMattermostPluginEnvtestCore16DesiredStateAndHashMismatch(t *testing.T) 
 				Revision:           42,
 				ProtocolVersion:    2,
 				Runtime:            mmv2alpha1.PluginRuntimeNative,
-				DatabaseTier:       mmv2alpha1.PluginDatabaseTierNone,
 				PrivilegedApproved: false,
 				Replicas:           1,
 				MaxReplicas:        2,

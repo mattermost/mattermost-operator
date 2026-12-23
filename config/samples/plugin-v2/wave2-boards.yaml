@@ -15,7 +15,7 @@ spec:
   cutover:
     enabled: true
   database:
-    tier: own_tables
+    access: own_tables
     poolerMode: transaction
     maxOpenConns: 16
     provisioner:
