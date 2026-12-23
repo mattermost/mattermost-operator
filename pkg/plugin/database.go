@@ -20,7 +20,8 @@ import (
 )
 
 // The database contract with Core. A plugin with all_tables gets one file, PrimaryDSNFile, with
-// Core's own DSN, plus EnvPluginDBDSNFile and EnvPluginDBAccess. Any other plugin gets none of them.
+// Core's own DSN or the pooler's, plus EnvPluginDBDSNFile and EnvPluginDBAccess. Any other plugin
+// gets none of them.
 const (
 	MountPathDB    = "/var/run/secrets/mattermost/db"
 	primaryDSNName = "primary.dsn"
@@ -28,8 +29,8 @@ const (
 
 	EnvPluginDBDSNFile = pluginv2contract.EnvDBDSNFile
 	EnvPluginDBAccess  = pluginv2contract.EnvDBAccess
-	// EnvPluginDBIsolation is never set. It is only reserved, so that spec.env can't set it.
-	EnvPluginDBIsolation = pluginv2contract.EnvDBIsolation
+	// EnvPluginDBConnLimit caps the connections of one replica.
+	EnvPluginDBConnLimit = "MM_PLUGIN_DB_CONN_LIMIT"
 
 	// AnnotationDatabaseSecretVersion restarts the plugin pods when the Secret changes. It holds the
 	// Secret's resourceVersion, because a hash of the DSN would reveal something about the DSN.
@@ -57,18 +58,26 @@ func DatabaseError(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrDatabaseUnavailable, fmt.Sprintf(format, args...))
 }
 
-// DatabaseSource says where Core reads its DSN.
+// DatabaseSource says where a DSN is stored.
 type DatabaseSource struct {
 	SecretName string
-	// Keys are the possible keys of the DSN. Core uses the first one that exists.
+	// Keys are the possible keys of the DSN. The first one that exists is used.
 	Keys []string
 }
 
-// DatabaseSecret is the part of Core's database Secret that a plugin pod mounts.
+// DatabaseSecret is the part of a database Secret that a plugin pod mounts.
 type DatabaseSecret struct {
 	Name    string
 	Key     string
 	Version string
+}
+
+// PluginDatabaseSource returns where the DSN of a plugin with database access is stored.
+func PluginDatabaseSource(p *mmv2alpha1.MattermostPlugin, mm *mmv1beta.Mattermost) (DatabaseSource, error) {
+	if ref := p.Spec.Database.PoolerSecretRef; ref != nil {
+		return DatabaseSource{SecretName: ref.Name, Keys: []string{ref.Key}}, nil
+	}
+	return CoreDatabaseSource(mm)
 }
 
 // CoreDatabaseSource returns where the given Mattermost reads its DSN.
@@ -112,13 +121,13 @@ func (s DatabaseSource) Select(secret *corev1.Secret) (*DatabaseSecret, error) {
 		}
 		if selected == "" {
 			if len(bytes.TrimSpace(value)) == 0 {
-				return nil, DatabaseError("key %q of Mattermost's database Secret %q is empty", key, s.SecretName)
+				return nil, DatabaseError("key %q of database Secret %q is empty", key, s.SecretName)
 			}
 			selected = key
 		}
 	}
 	if selected == "" {
-		return nil, DatabaseError("Mattermost's database Secret %q has none of the keys %q", s.SecretName, s.Keys)
+		return nil, DatabaseError("database Secret %q has none of the keys %q", s.SecretName, s.Keys)
 	}
 	return &DatabaseSecret{Name: s.SecretName, Key: selected, Version: secret.ResourceVersion}, nil
 }

@@ -164,6 +164,30 @@ type PluginDatabaseSpec struct {
 	// that asks for it does not run.
 	// +optional
 	Access PluginDatabaseAccess `json:"access,omitempty"`
+
+	// ConnectionLimit caps the open database connections of each replica, not of the whole plugin.
+	// If it is empty, the plugin SDK's default of 4 applies. PostgreSQL needs room for this limit
+	// times the highest replica count plus one, because a rolling update adds a pod. 1 is refused: a
+	// plugin that runs a query while it has a transaction open would wait for itself. Only for
+	// runtime native with access "all_tables".
+	// +kubebuilder:validation:Minimum=2
+	// +optional
+	ConnectionLimit int32 `json:"connectionLimit,omitempty"`
+
+	// PoolerSecretRef is a Secret key with a PostgreSQL connection string that the plugin uses
+	// instead of Mattermost's own, for example to go through PgBouncer while Mattermost connects
+	// directly. Set networkPolicy.egress.databasePort if the pooler does not listen on 5432.
+	// Only for runtime native with access "all_tables".
+	// +optional
+	PoolerSecretRef *PluginSecretKeyRef `json:"poolerSecretRef,omitempty"`
+}
+
+// PluginSecretKeyRef selects a key of a Secret in the plugin's namespace.
+type PluginSecretKeyRef struct {
+	// +kubebuilder:validation:MinLength=1
+	Name string `json:"name"`
+	// +kubebuilder:validation:MinLength=1
+	Key string `json:"key"`
 }
 
 // PluginEgressSpec configures allow-only egress rules for Operator-generated NetworkPolicy.
@@ -199,7 +223,7 @@ type PluginEgressSpec struct {
 	// +optional
 	DatabaseCIDRs []string `json:"databaseCIDRs,omitempty"`
 
-	// DatabasePort is the port of the database or connection pooler in Mattermost's DSN (defaults to 5432).
+	// DatabasePort is the port of the database or connection pooler in the plugin's DSN (defaults to 5432).
 	// +kubebuilder:default=5432
 	// +optional
 	DatabasePort int32 `json:"databasePort,omitempty"`
@@ -258,7 +282,7 @@ type PluginAutoscalingSpec struct {
 	// +kubebuilder:validation:Minimum=1
 	// +optional
 	MinReplicas *int32 `json:"minReplicas,omitempty"`
-	// MaxReplicas is the upper scaling bound (also used for MM_PLUGIN_POOL_DIVISOR).
+	// MaxReplicas is the upper scaling bound.
 	// +kubebuilder:validation:Minimum=1
 	MaxReplicas int32 `json:"maxReplicas"`
 	// TargetCPUUtilizationPercentage sets the default CPU target when CustomMetrics is empty (defaults to 75).
@@ -326,6 +350,7 @@ type PluginProxySpec struct {
 }
 
 // MattermostPluginSpec defines the desired state of a MattermostPlugin.
+// +kubebuilder:validation:XValidation:rule="!has(self.database) || !(has(self.database.connectionLimit) || has(self.database.poolerSecretRef)) || (has(self.runtime) && self.runtime == 'native' && has(self.database.access) && self.database.access == 'all_tables')",message="database.connectionLimit and database.poolerSecretRef need runtime native and database.access all_tables"
 type MattermostPluginSpec struct {
 	// PluginID is the canonical Mattermost plugin identifier (e.g. "github", "com.mattermost.weave").
 	// +kubebuilder:validation:MinLength=1
@@ -386,7 +411,8 @@ type MattermostPluginSpec struct {
 	// +optional
 	Replicas *int32 `json:"replicas,omitempty"`
 
-	// MaxReplicas bounds autoscaling and sets MM_PLUGIN_POOL_DIVISOR. Defaults to Replicas.
+	// MaxReplicas records the highest replica count that Mattermost asks for. It has no effect: only
+	// autoscaling.maxReplicas makes the plugin scale.
 	// +kubebuilder:validation:Minimum=1
 	// +optional
 	MaxReplicas *int32 `json:"maxReplicas,omitempty"`
@@ -506,7 +532,7 @@ type PluginTLSStatus struct {
 
 // PluginDatabaseStatus reports the plugin's database access.
 type PluginDatabaseStatus struct {
-	// SecretName is the installation's database Secret that the plugin pod mounts.
+	// SecretName is the database Secret that the plugin pod mounts.
 	SecretName string `json:"secretName,omitempty"`
 }
 
@@ -593,18 +619,6 @@ func (p *MattermostPlugin) EffectiveReplicas() int32 {
 		return 1
 	}
 	return *p.Spec.Replicas
-}
-
-// EffectiveMaxReplicas returns the upper scaling bound from Autoscaling.MaxReplicas or MaxReplicas.
-func (p *MattermostPlugin) EffectiveMaxReplicas() int32 {
-	rep := p.EffectiveReplicas()
-	if p.Spec.Autoscaling != nil && p.Spec.Autoscaling.Enabled && p.Spec.Autoscaling.MaxReplicas >= rep {
-		return p.Spec.Autoscaling.MaxReplicas
-	}
-	if p.Spec.MaxReplicas == nil || *p.Spec.MaxReplicas < rep {
-		return rep
-	}
-	return *p.Spec.MaxReplicas
 }
 
 // EffectivePlacement returns the placement, defaulting to remote.

@@ -77,7 +77,7 @@ func TestBuildDeploymentNoDSNByDefault(t *testing.T) {
 	assert.Equal(t, ":9090", envMap[EnvPluginProbeAddr])
 	assert.Equal(t, "https://mm-core-gateway.mattermost.svc:8444", envMap[EnvPluginGatewayURL])
 	assert.Equal(t, MountPathTLS, envMap[EnvPluginTLSDir])
-	assert.Equal(t, "4", envMap[EnvPluginPoolDivisor])
+	assert.NotContains(t, envMap, "MM_PLUGIN_POOL_DIVISOR")
 	assert.NotContains(t, envMap, EnvPluginDBDSNFile, "Tier 0 / Mode 2 runner must not receive DB DSN env")
 
 	for _, m := range c.VolumeMounts {
@@ -95,7 +95,6 @@ func TestBuildDeploymentWithDBAndSecretRefs(t *testing.T) {
 	p.Spec.Env = []corev1.EnvVar{
 		{Name: EnvPluginDBAccess, Value: "own_tables"},
 		{Name: EnvPluginDBDSNFile, Value: "/tmp/other"},
-		{Name: EnvPluginDBIsolation, Value: "isolated"},
 	}
 	p.Spec.SecretRefs = []corev1.LocalObjectReference{{Name: "weave-encryption-key"}}
 	p.Spec.Proxy = &mmv2alpha1.PluginProxySpec{
@@ -112,7 +111,6 @@ func TestBuildDeploymentWithDBAndSecretRefs(t *testing.T) {
 	}
 	assert.Equal(t, "/var/run/secrets/mattermost/db/primary.dsn", envMap["MM_PLUGIN_DB_DSN_FILE"])
 	assert.Equal(t, "all_tables", envMap["MM_PLUGIN_DB_ACCESS"])
-	assert.NotContains(t, envMap, "MM_PLUGIN_DB_ISOLATION")
 	assert.Equal(t, "7", dep.Spec.Template.Annotations[AnnotationDatabaseSecretVersion])
 	mode := int32(0400)
 	assert.Contains(t, dep.Spec.Template.Spec.Volumes, corev1.Volume{

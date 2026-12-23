@@ -137,3 +137,30 @@ func TestRefusedDatabaseUse(t *testing.T) {
 		})
 	}
 }
+
+func TestConnectionLimit(t *testing.T) {
+	limits := func(p *mmv2alpha1.MattermostPlugin, db *DatabaseSecret) []string {
+		var values []string
+		for _, env := range BuildDeployment(p, "tls", db).Spec.Template.Spec.Containers[0].Env {
+			if env.Name == "MM_PLUGIN_DB_CONN_LIMIT" {
+				values = append(values, env.Value)
+			}
+		}
+		return values
+	}
+	p := samplePlugin("com.example.demo")
+	p.Spec.Runtime = mmv2alpha1.PluginRuntimeNative
+	p.Spec.Database.Access = mmv2alpha1.PluginDatabaseAccessAllTables
+	db := &DatabaseSecret{Name: "mm-db", Key: "uri"}
+	assert.Empty(t, limits(p, db))
+
+	p.Spec.Env = []corev1.EnvVar{{Name: "MM_PLUGIN_DB_CONN_LIMIT", Value: "3"}}
+	assert.Empty(t, limits(p, db), "only the field sets the limit of a native plugin")
+
+	p.Spec.Database.ConnectionLimit = 8
+	assert.Equal(t, []string{"8"}, limits(p, db))
+
+	p.Spec.Database.ConnectionLimit = 0
+	p.Spec.Runtime = mmv2alpha1.PluginRuntimeRunner
+	assert.Equal(t, []string{"3"}, limits(p, db), "spec.env keeps working for a runner")
+}

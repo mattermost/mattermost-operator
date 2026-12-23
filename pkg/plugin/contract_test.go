@@ -93,7 +93,7 @@ func TestCoreAndSDKContractConstants(t *testing.T) {
 	assert.Equal(t, pluginv2contract.EnvTLSDir, EnvPluginTLSDir)
 	assert.Equal(t, pluginv2contract.EnvDBDSNFile, EnvPluginDBDSNFile)
 	assert.Equal(t, pluginv2contract.EnvDBAccess, EnvPluginDBAccess)
-	assert.Equal(t, pluginv2contract.EnvDBIsolation, EnvPluginDBIsolation)
+	assert.Equal(t, "MM_PLUGIN_DB_CONN_LIMIT", EnvPluginDBConnLimit)
 	assert.Equal(t, "MM_PLUGIN_BUNDLE_DIR", EnvPluginBundleDir)
 
 	// loader/loader.go environment variable names.

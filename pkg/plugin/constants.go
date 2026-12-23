@@ -55,7 +55,6 @@ const (
 	EnvCoreGatewaySAN    = pluginv2contract.EnvGatewaySAN
 	EnvPluginTLSDir      = pluginv2contract.EnvTLSDir
 	EnvPluginSecretsDir  = "MM_PLUGIN_SECRETS_DIR"
-	EnvPluginPoolDivisor = "MM_PLUGIN_POOL_DIVISOR"
 	EnvPluginID          = pluginv2contract.EnvPluginID
 	EnvPluginVersion     = pluginv2contract.EnvPluginVersion
 	EnvPermissionsSHA256 = pluginv2contract.EnvPermissionsSHA256

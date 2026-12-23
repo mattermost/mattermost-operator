@@ -65,7 +65,6 @@ func TestMattermostPluginHelpers(t *testing.T) {
 		},
 	}
 	assert.Equal(t, int32(1), p.EffectiveReplicas())
-	assert.Equal(t, int32(1), p.EffectiveMaxReplicas())
 	assert.Equal(t, PluginPlacementRemote, p.EffectivePlacement())
 	assert.Equal(t, PluginRuntimeRunner, p.EffectiveRuntime())
 	assert.False(t, p.RequiresDatabase())

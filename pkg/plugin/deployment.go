@@ -76,7 +76,6 @@ func BuildDeploymentWithImages(p *mmv2alpha1.MattermostPlugin, tlsSecretName str
 		{Name: EnvPluginGatewayURL, Value: gatewayURL},
 		{Name: EnvCoreGatewaySAN, Value: gatewayHost},
 		{Name: EnvPluginTLSDir, Value: MountPathTLS},
-		{Name: EnvPluginPoolDivisor, Value: strconv.FormatInt(int64(p.EffectiveMaxReplicas()), 10)},
 	}
 
 	volumes := []corev1.Volume{
@@ -168,6 +167,9 @@ func BuildDeploymentWithImages(p *mmv2alpha1.MattermostPlugin, tlsSecretName str
 		volumes = append(volumes, db.volume())
 		mounts = append(mounts, db.volumeMount())
 		env = append(env, db.env()...)
+		if limit := p.Spec.Database.ConnectionLimit; limit > 0 {
+			env = append(env, corev1.EnvVar{Name: EnvPluginDBConnLimit, Value: strconv.Itoa(int(limit))})
+		}
 		podAnnotations = map[string]string{AnnotationDatabaseSecretVersion: db.Version}
 	}
 
@@ -225,10 +227,11 @@ func BuildDeploymentWithImages(p *mmv2alpha1.MattermostPlugin, tlsSecretName str
 		EnvPluginTLSDir:      {},
 		EnvPluginDBDSNFile:   {},
 		EnvPluginDBAccess:    {},
-		EnvPluginDBIsolation: {},
 		EnvPluginSecretsDir:  {},
-		EnvPluginPoolDivisor: {},
 		EnvPluginBundleDir:   {},
+	}
+	if !isRunner {
+		reserved[EnvPluginDBConnLimit] = struct{}{}
 	}
 	for _, e := range p.Spec.Env {
 		if _, isReserved := reserved[e.Name]; !isReserved {

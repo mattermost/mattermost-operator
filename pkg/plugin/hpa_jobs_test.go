@@ -28,7 +28,6 @@ func TestBuildHPA(t *testing.T) {
 	assert.Equal(t, mmv2alpha1.ResourceName("github"), hpa.Spec.ScaleTargetRef.Name)
 	require.Len(t, hpa.Spec.Metrics, 1)
 	assert.Equal(t, defaultHPACPUUtilization, *hpa.Spec.Metrics[0].Resource.Target.AverageUtilization)
-	assert.Equal(t, int32(6), p.EffectiveMaxReplicas())
 }
 
 func TestBuildOnInstallAndSelfTestJobs(t *testing.T) {

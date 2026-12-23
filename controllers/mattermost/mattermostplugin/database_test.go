@@ -277,3 +277,65 @@ func TestDatabaseSecretEnvtest(t *testing.T) {
 	eventually("the plugin to stop after its approval is revoked", func() bool { return deployment(p) == nil })
 	assert.NotNil(t, deployment(other))
 }
+
+func TestPoolerSecretEnvtest(t *testing.T) {
+	ctx, c := startEnvtest(t)
+	const namespace = "plugin-pooler"
+	require.NoError(t, c.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespace}}))
+	mm, coreSecret := newExternalDatabase(namespace, "postgres://mm@db/mm")
+	require.NoError(t, c.Create(ctx, coreSecret))
+	require.NoError(t, c.Create(ctx, mm))
+	pooler := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "pooler", Namespace: namespace},
+		Data:       map[string][]byte{"dsn": []byte("postgres://mm@pgbouncer:6432/mm")},
+	}
+	require.NoError(t, c.Create(ctx, pooler))
+
+	newNative := func(name string) *mmv2alpha1.MattermostPlugin {
+		p := newRunnerPlugin(namespace, name, mmv2alpha1.PluginDatabaseAccessAllTables)
+		p.Spec.Runtime = mmv2alpha1.PluginRuntimeNative
+		p.Spec.Image = "mattermost/plugin-demo@sha256:" + strings.Repeat("a", 64)
+		p.Spec.PermissionsSHA256 = strings.Repeat("b", 64)
+		p.Spec.Database.PoolerSecretRef = &mmv2alpha1.PluginSecretKeyRef{Name: "pooler", Key: "dsn"}
+		return p
+	}
+
+	for name, edit := range map[string]func(p *mmv2alpha1.MattermostPlugin){
+		"runner with a pooler": func(p *mmv2alpha1.MattermostPlugin) { p.Spec.Runtime = "" },
+		"runner with a limit": func(p *mmv2alpha1.MattermostPlugin) {
+			p.Spec.Runtime = mmv2alpha1.PluginRuntimeRunner
+			p.Spec.Database = mmv2alpha1.PluginDatabaseSpec{Access: mmv2alpha1.PluginDatabaseAccessAllTables, ConnectionLimit: 8}
+		},
+		"no database access": func(p *mmv2alpha1.MattermostPlugin) { p.Spec.Database.Access = "" },
+	} {
+		p := newNative("rejected")
+		edit(p)
+		require.ErrorContains(t, c.Create(ctx, p), "need runtime native and database.access all_tables", name)
+	}
+
+	one := newNative("rejected")
+	one.Spec.Database.ConnectionLimit = 1
+	require.ErrorContains(t, c.Create(ctx, one), "greater than or equal to 2")
+
+	p := newNative("pooled")
+	p.Spec.Database.ConnectionLimit = 8
+	require.NoError(t, c.Create(ctx, p))
+	usesPooler := func() bool {
+		dep := &appsv1.Deployment{}
+		if c.Get(ctx, resourceKey(p), dep) != nil || dep.Spec.Template.Annotations[pluginres.AnnotationDatabaseSecretVersion] != pooler.ResourceVersion {
+			return false
+		}
+		for _, v := range dep.Spec.Template.Spec.Volumes {
+			if v.Name == "db-dsn" {
+				return v.Secret.SecretName == "pooler" && v.Secret.Items[0].Key == "dsn"
+			}
+		}
+		return false
+	}
+	// Shorter than requeueNotReady, so that only a watch can make the second one pass.
+	require.Eventually(t, usesPooler, 5*time.Second, 50*time.Millisecond)
+
+	pooler.Data["dsn"] = []byte("postgres://mm@pgbouncer-2:6432/mm")
+	require.NoError(t, c.Update(ctx, pooler))
+	require.Eventually(t, usesPooler, 5*time.Second, 50*time.Millisecond, "a restart after the pooler Secret changed")
+}

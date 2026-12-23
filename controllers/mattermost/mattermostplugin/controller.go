@@ -254,7 +254,7 @@ func (r *MattermostPluginReconciler) Reconcile(ctx context.Context, req ctrl.Req
 		r.setCondition(p, ConditionDBReady, metav1.ConditionTrue, "NoDatabaseAccess", "The plugin has no database access")
 	} else {
 		p.Status.Database = &mmv2alpha1.PluginDatabaseStatus{SecretName: db.Name}
-		r.setCondition(p, ConditionDBReady, metav1.ConditionTrue, "DatabaseSecretFound", "The plugin uses Mattermost's database Secret")
+		r.setCondition(p, ConditionDBReady, metav1.ConditionTrue, "DatabaseSecretFound", fmt.Sprintf("The plugin uses the database Secret %q", db.Name))
 	}
 
 	if err = r.reconcileServiceAccount(ctx, p); err != nil {
@@ -519,14 +519,14 @@ func (r *MattermostPluginReconciler) reconcileDatabase(ctx context.Context, p *m
 	if !p.RequiresDatabase() {
 		return nil, nil
 	}
-	source, err := pluginres.CoreDatabaseSource(mm)
+	source, err := pluginres.PluginDatabaseSource(p, mm)
 	if err != nil {
 		return nil, err
 	}
 	secret := &corev1.Secret{}
 	err = r.Get(ctx, types.NamespacedName{Name: source.SecretName, Namespace: mm.Namespace}, secret)
 	if k8sErrors.IsNotFound(err) {
-		return nil, pluginres.DatabaseError("Mattermost's database Secret %q does not exist", source.SecretName)
+		return nil, pluginres.DatabaseError("database Secret %q does not exist", source.SecretName)
 	}
 	if err != nil {
 		return nil, err
@@ -534,7 +534,7 @@ func (r *MattermostPluginReconciler) reconcileDatabase(ctx context.Context, p *m
 	return source.Select(secret)
 }
 
-// pluginsUsingDatabaseSecret maps a Secret to the plugins that mount it as Mattermost's database Secret.
+// pluginsUsingDatabaseSecret maps a Secret to the plugins that mount it as their database Secret.
 func (r *MattermostPluginReconciler) pluginsUsingDatabaseSecret(ctx context.Context, secret client.Object) []ctrl.Request {
 	var plugins mmv2alpha1.MattermostPluginList
 	if err := r.List(ctx, &plugins, client.InNamespace(secret.GetNamespace())); err != nil {
@@ -551,7 +551,7 @@ func (r *MattermostPluginReconciler) pluginsUsingDatabaseSecret(ctx context.Cont
 		if err := r.Get(ctx, types.NamespacedName{Name: p.Spec.MattermostRef.Name, Namespace: p.Namespace}, mm); err != nil {
 			continue // The plugin is reconciled when its Mattermost appears.
 		}
-		if source, err := pluginres.CoreDatabaseSource(mm); err == nil && source.SecretName == secret.GetName() {
+		if source, err := pluginres.PluginDatabaseSource(p, mm); err == nil && source.SecretName == secret.GetName() {
 			requests = append(requests, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(p)})
 		}
 	}
