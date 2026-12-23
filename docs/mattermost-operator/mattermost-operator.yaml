@@ -2999,6 +2999,12 @@ spec:
                           Gateway port (defaults to 8444).
                         format: int32
                         type: integer
+                      coreMetrics:
+                        description: |-
+                          CoreMetrics lets the plugin reach the metrics port of the Mattermost pods (8067). That port
+                          also serves heap dumps without authentication, and those can contain Mattermost's secrets, so
+                          turn it on only for a plugin that you trust with them.
+                        type: boolean
                       corePostgresCIDRs:
                         description: CorePostgresCIDRs lists Core's Postgres CIDRs
                           explicitly excluded via ipBlock.except.

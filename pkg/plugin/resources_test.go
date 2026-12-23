@@ -198,6 +198,28 @@ func TestBuildNetworkPolicyModesAndExclusions(t *testing.T) {
 	assert.Nil(t, BuildNetworkPolicy(p))
 }
 
+func TestCoreMetricsEgressIsOptIn(t *testing.T) {
+	p := samplePlugin("com.mattermost.mattermost-plugin-metrics")
+	metricsRules := func() []networkingv1.NetworkPolicyEgressRule {
+		var rules []networkingv1.NetworkPolicyEgressRule
+		for _, rule := range BuildNetworkPolicy(p).Spec.Egress {
+			if rule.Ports[0].Port.IntVal == 8067 {
+				rules = append(rules, rule)
+			}
+		}
+		return rules
+	}
+	assert.Empty(t, metricsRules())
+	p.Spec.NetworkPolicy.Egress = &mmv2alpha1.PluginEgressSpec{}
+	assert.Empty(t, metricsRules())
+
+	p.Spec.NetworkPolicy.Egress.CoreMetrics = true
+	rules := metricsRules()
+	require.Len(t, rules, 1)
+	require.Len(t, rules[0].To, 1)
+	assert.Equal(t, mmv1beta.MattermostSelectorLabels(p.Spec.MattermostRef.Name), rules[0].To[0].PodSelector.MatchLabels)
+}
+
 func TestBuildPodDisruptionBudget(t *testing.T) {
 	p := samplePlugin("jira")
 	p.Spec.Replicas = int32Ptr(1)

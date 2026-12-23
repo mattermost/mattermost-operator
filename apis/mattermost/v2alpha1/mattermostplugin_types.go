@@ -204,6 +204,12 @@ type PluginEgressSpec struct {
 	// +optional
 	DatabasePort int32 `json:"databasePort,omitempty"`
 
+	// CoreMetrics lets the plugin reach the metrics port of the Mattermost pods (8067). That port
+	// also serves heap dumps without authentication, and those can contain Mattermost's secrets, so
+	// turn it on only for a plugin that you trust with them.
+	// +optional
+	CoreMetrics bool `json:"coreMetrics,omitempty"`
+
 	// CoreGatewayPort overrides the Core Connect API Gateway port (defaults to 8444).
 	// +kubebuilder:default=8444
 	// +optional

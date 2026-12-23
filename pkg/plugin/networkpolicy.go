@@ -95,6 +95,14 @@ func BuildNetworkPolicy(p *mmv2alpha1.MattermostPlugin) *networkingv1.NetworkPol
 		},
 	}
 
+	if egressCfg != nil && egressCfg.CoreMetrics {
+		coreMetricsPort := intstr.FromInt32(PortCoreMetrics)
+		egressRules = append(egressRules, networkingv1.NetworkPolicyEgressRule{
+			To:    []networkingv1.NetworkPolicyPeer{{PodSelector: corePodSelector}},
+			Ports: []networkingv1.NetworkPolicyPort{{Protocol: &tcp, Port: &coreMetricsPort}},
+		})
+	}
+
 	if p.RequiresDatabase() {
 		rule := networkingv1.NetworkPolicyEgressRule{
 			Ports: []networkingv1.NetworkPolicyPort{{Protocol: &tcp, Port: &dbPort}},

@@ -16,6 +16,8 @@ const (
 	PortMetrics int32 = 9090
 	// PortCoreGateway is the default Core Connect API Gateway mTLS port.
 	PortCoreGateway int32 = pluginv2contract.DefaultGatewayPort
+	// PortCoreMetrics is Core's metrics port.
+	PortCoreMetrics int32 = 8067
 	// RegistrySchemaVersion is the schema_version emitted into rendered registry.yaml ConfigMaps.
 	RegistrySchemaVersion       = pluginv2contract.RegistrySchemaVersion
 	PortPostgres          int32 = 5432
