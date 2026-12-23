@@ -5,6 +5,7 @@ package plugin
 
 import (
 	"net/netip"
+	"slices"
 	"strings"
 	"testing"
 
@@ -42,13 +43,53 @@ func reachesAddress(np *networkingv1.NetworkPolicy, address string, port int32) 
 	return false
 }
 
-func TestEgressHostsWithoutFQDNEngine(t *testing.T) {
+func TestUnrestrictedByDefault(t *testing.T) {
+	native := func(edit func(*mmv2alpha1.MattermostPluginSpec)) *mmv2alpha1.MattermostPlugin {
+		p := samplePlugin("github")
+		p.Spec.Runtime = mmv2alpha1.PluginRuntimeNative
+		p.Spec.EgressHosts = []string{"api.github.com"}
+		edit(&p.Spec)
+		return p
+	}
+	for name, tc := range map[string]struct {
+		plugin *mmv2alpha1.MattermostPlugin
+		open   bool
+	}{
+		"approved hosts": {native(func(*mmv2alpha1.MattermostPluginSpec) {}), true},
+		"any host":       {native(func(s *mmv2alpha1.MattermostPluginSpec) { s.EgressHosts = []string{"*"} }), true},
+		"no hosts":       {native(func(s *mmv2alpha1.MattermostPluginSpec) { s.EgressHosts = nil }), false},
+		"only metrics": {native(func(s *mmv2alpha1.MattermostPluginSpec) {
+			s.EgressHosts = nil
+			s.CoreMetrics = true
+		}), false},
+		"admin's egress": {native(func(s *mmv2alpha1.MattermostPluginSpec) {
+			s.NetworkPolicy.Egress = &mmv2alpha1.PluginEgressSpec{}
+		}), false},
+		"admin's policy": {native(func(s *mmv2alpha1.MattermostPluginSpec) {
+			s.NetworkPolicy.CustomPolicy = &networkingv1.NetworkPolicySpec{
+				PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeEgress},
+			}
+		}), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			np := BuildNetworkPolicy(tc.plugin)
+			assert.Equal(t, tc.open, UnrestrictedByDefault(tc.plugin))
+			assert.Equal(t, !tc.open, slices.Contains(np.Spec.PolicyTypes, networkingv1.PolicyTypeEgress))
+			if tc.open {
+				assert.Len(t, np.Spec.Ingress, 2, "ingress stays limited")
+			}
+		})
+	}
+}
+
+func TestEgressHostsWithAdminEgressWithoutFQDNEngine(t *testing.T) {
 	const public = "140.82.121.6"
 	p := samplePlugin("github")
 	p.Spec.Runtime = mmv2alpha1.PluginRuntimeNative
 	assert.False(t, reachesAddress(BuildNetworkPolicy(p), public, 443), "closed if nothing is approved")
 
 	p.Spec.EgressHosts = []string{"api.github.com"}
+	p.Spec.NetworkPolicy.Egress = &mmv2alpha1.PluginEgressSpec{}
 	assert.Equal(t, []string{"api.github.com"}, UnenforcedEgressHosts(p))
 	np := BuildNetworkPolicy(p)
 	assert.True(t, reachesAddress(np, public, 443))
@@ -151,6 +192,16 @@ func TestEgressHostsThatCoreRefuses(t *testing.T) {
 		"api.github.com":         true,
 		"*.atlassian.net":        true,
 		"*":                      true,
+		"internal.example.com":   true,
+		"mm.svc.example.com":     true,
+		"postgres":               false,
+		"localhost":              false,
+		"app.localhost":          false,
+		"metadata.internal":      false,
+		"db.default.svc":         false,
+		"*.default.svc":          false,
+		"db.svc.cluster.local":   false,
+		"*.local":                false,
 		"API.github.com":         false,
 		"https://api.github.com": false,
 		"api.github.com:443":     false,

@@ -48,7 +48,7 @@ const (
 	ConditionTLSReady                   = "TLSReady"
 	ConditionDBReady                    = "DatabaseReady"
 	ConditionPluginV2Enabled            = "PluginV2Enabled"
-	ConditionEgressHostsEnforced        = "EgressHostsEnforced"
+	ConditionEgressEnforced             = "EgressEnforced"
 
 	defaultMaxConcurrentReconciles = 8
 	requeueNotReady                = 10 * time.Second
@@ -269,12 +269,17 @@ func (r *MattermostPluginReconciler) Reconcile(ctx context.Context, req ctrl.Req
 	if err = r.reconcileCiliumFQDNPolicy(ctx, p); err != nil {
 		return ctrl.Result{}, fmt.Errorf("reconcile CiliumNetworkPolicy: %w", err)
 	}
-	if hosts := pluginres.UnenforcedEgressHosts(p); len(hosts) > 0 {
-		r.setCondition(p, ConditionEgressHostsEnforced, metav1.ConditionFalse, "NoFQDNEngine", fmt.Sprintf(
+	if pluginres.UnrestrictedByDefault(p) {
+		r.setCondition(p, ConditionEgressEnforced, metav1.ConditionFalse, "EgressUnrestricted",
+			fmt.Sprintf(
+				"The plugin is approved for %s, but this is not enforced: it can reach every address and port. Set spec.networkPolicy.egress to restrict it",
+				strings.Join(p.Spec.EgressHosts, ", ")))
+	} else if hosts := pluginres.UnenforcedEgressHosts(p); len(hosts) > 0 {
+		r.setCondition(p, ConditionEgressEnforced, metav1.ConditionFalse, "NoFQDNEngine", fmt.Sprintf(
 			"The plugin is approved for %s, but can reach ports 80 and 443 of every public address, because a standard NetworkPolicy can't name hosts. With Cilium, set spec.networkPolicy.egress.fqdnEngine to cilium to enforce them",
 			strings.Join(hosts, ", ")))
 	} else {
-		meta.RemoveStatusCondition(&p.Status.Conditions, ConditionEgressHostsEnforced)
+		meta.RemoveStatusCondition(&p.Status.Conditions, ConditionEgressEnforced)
 	}
 	if stJob := pluginres.BuildNetworkPolicySelfTestJob(p); stJob != nil {
 		if err = r.ensureJobExists(ctx, p, stJob); err != nil {

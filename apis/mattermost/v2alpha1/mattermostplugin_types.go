@@ -228,7 +228,8 @@ type PluginNetworkPolicySpec struct {
 	CustomPolicy *networkingv1.NetworkPolicySpec `json:"customPolicy,omitempty"`
 
 	// Egress configures allow-only egress rules for the Operator-generated default-deny NetworkPolicy.
-	// It has no effect for runtime runner, whose egress is not restricted.
+	// It has no effect for runtime runner, whose egress is not restricted. The egress of a plugin
+	// with egressHosts is not restricted either until this is set; an empty object is enough.
 	// +optional
 	Egress *PluginEgressSpec `json:"egress,omitempty"`
 
@@ -413,8 +414,9 @@ type MattermostPluginSpec struct {
 	// EgressHosts lists the external hosts that the plugin's manifest declares: a host name, "*." and
 	// a domain, or "*" for every public address. Part of Core's permissions hash. With
 	// networkPolicy.egress.fqdnEngine cilium, the plugin reaches only these hosts. A standard
-	// NetworkPolicy can't name a host, so without cilium any host here opens ports 80 and 443 of all
-	// public addresses. It has no effect for runtime runner, whose egress is not restricted.
+	// NetworkPolicy can't name a host, so any host here opens every address and port if
+	// networkPolicy.egress is not set, and ports 80 and 443 of all public addresses if it is set
+	// without cilium. It has no effect for runtime runner, whose egress is not restricted.
 	// +optional
 	EgressHosts []string `json:"egressHosts,omitempty"`
 

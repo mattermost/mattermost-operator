@@ -94,7 +94,7 @@ func ValidateRegistryEntry(p *mmv2alpha1.MattermostPlugin) error {
 	}
 	for _, host := range sortedUnique(p.Spec.EgressHosts) {
 		if !validEgressHost(host) {
-			return fmt.Errorf("invalid egress_hosts value %q: use a lowercase host name, \"*.\" and a domain, or \"*\"", host)
+			return fmt.Errorf("invalid egress_hosts value %q: use a lowercase public host name with a dot, \"*.\" and such a name, or \"*\"", host)
 		}
 	}
 	if p.Spec.QPSLimit < 0 {

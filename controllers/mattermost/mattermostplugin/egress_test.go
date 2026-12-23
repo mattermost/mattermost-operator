@@ -5,6 +5,7 @@ package mattermostplugin
 
 import (
 	"net/http"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -62,10 +63,11 @@ func TestConsolePluginEgressEnvtest(t *testing.T) {
 		require.NoError(t, c.Get(ctx, key(id), p))
 		return p
 	}
-	// ports maps each open port to the CIDRs or "pods" that it is open to.
-	ports := func(id string) map[int32][]string {
+	// ports maps each open port to the CIDRs or "pods" that it is open to. It is nil if egress is not restricted.
+	ports := func(ct *assert.CollectT, id string) map[int32][]string {
 		np := &networkingv1.NetworkPolicy{}
-		if c.Get(ctx, key(id), np) != nil {
+		require.NoError(ct, c.Get(ctx, key(id), np))
+		if !slices.Contains(np.Spec.PolicyTypes, networkingv1.PolicyTypeEgress) {
 			return nil
 		}
 		open := map[int32][]string{}
@@ -83,58 +85,64 @@ func TestConsolePluginEgressEnvtest(t *testing.T) {
 		}
 		return open
 	}
-	eventually := func(id string, want map[int32][]string) {
+	eventually := func(id string, want map[int32][]string, reason string) {
 		t.Helper()
 		require.EventuallyWithT(t, func(ct *assert.CollectT) {
-			assert.Equal(ct, want, ports(id))
+			assert.Equal(ct, want, ports(ct, id))
+			got := ""
+			if cond := meta.FindStatusCondition(getPlugin(id).Status.Conditions, ConditionEgressEnforced); cond != nil {
+				got = cond.Reason
+			}
+			assert.Equal(ct, reason, got)
 		}, 10*time.Second, 50*time.Millisecond)
+	}
+	setEgress := func(id string, egress *mmv2alpha1.PluginEgressSpec) {
+		t.Helper()
+		require.EventuallyWithT(t, func(ct *assert.CollectT) {
+			p := getPlugin(id)
+			p.Spec.NetworkPolicy.Egress = egress
+			assert.NoError(ct, c.Update(ctx, p))
+		}, 10*time.Second, 50*time.Millisecond)
+	}
+	sync := func() {
+		t.Helper()
+		require.NoError(t, syncer.SyncInstallation(ctx, mm))
 	}
 	closed := map[int32][]string{8444: {"pods"}, 53: nil}
 
 	send("", "")
-	require.NoError(t, syncer.SyncInstallation(ctx, mm))
-	eventually("github", closed)
-	eventually("metrics", closed)
+	sync()
+	eventually("github", closed, "")
+	eventually("metrics", closed, "")
 
 	send(`, "egress_hosts": ["*.githubusercontent.com", "api.github.com"]`, `, "core_metrics": true, "privileged_approved": true`)
-	require.NoError(t, syncer.SyncInstallation(ctx, mm))
-	eventually("github", map[int32][]string{8444: {"pods"}, 53: nil, 80: {"0.0.0.0/0"}, 443: {"0.0.0.0/0"}})
-	eventually("metrics", map[int32][]string{8444: {"pods"}, 53: nil, 8067: {"pods"}})
+	sync()
 	require.EventuallyWithT(t, func(ct *assert.CollectT) {
-		cond := meta.FindStatusCondition(getPlugin("github").Status.Conditions, ConditionEgressHostsEnforced)
-		if assert.NotNil(ct, cond) {
-			assert.Equal(ct, metav1.ConditionFalse, cond.Status)
-			assert.Contains(ct, cond.Message, "api.github.com")
-		}
 		entries := readRegistry(t, c, mm.Name)
 		if assert.Len(ct, entries, 2) {
 			assert.Equal(ct, []string{"*.githubusercontent.com", "api.github.com"}, entries[0].EgressHosts)
 			assert.True(ct, entries[1].CoreMetrics)
 		}
 	}, 10*time.Second, 50*time.Millisecond)
+	eventually("github", nil, "EgressUnrestricted")
+	eventually("metrics", map[int32][]string{8444: {"pods"}, 53: nil, 8067: {"pods"}}, "")
+
+	// An empty egress object of a cluster admin is enough to restrict the plugin.
+	setEgress("github", &mmv2alpha1.PluginEgressSpec{})
+	eventually("github", map[int32][]string{8444: {"pods"}, 53: nil, 80: {"0.0.0.0/0"}, 443: {"0.0.0.0/0"}}, "NoFQDNEngine")
 
 	// A second sync changes nothing.
 	generation := getPlugin("github").Generation
-	require.NoError(t, syncer.SyncInstallation(ctx, mm))
+	sync()
 	assert.Equal(t, generation, getPlugin("github").Generation)
 
 	// What a cluster admin adds stays, also when Core changes the plugin.
-	require.EventuallyWithT(t, func(ct *assert.CollectT) {
-		p := getPlugin("github")
-		p.Spec.NetworkPolicy.Egress = &mmv2alpha1.PluginEgressSpec{AdditionalCIDRs: []string{"140.82.112.0/20"}}
-		assert.NoError(ct, c.Update(ctx, p))
-	}, 10*time.Second, 50*time.Millisecond)
+	setEgress("github", &mmv2alpha1.PluginEgressSpec{AdditionalCIDRs: []string{"140.82.112.0/20"}})
 	send(`, "version": "2.0.0"`, "")
-	require.NoError(t, syncer.SyncInstallation(ctx, mm))
+	sync()
 	assert.Equal(t, "2.0.0", getPlugin("github").Spec.Version)
-	eventually("github", map[int32][]string{8444: {"pods"}, 53: nil, 80: {"140.82.112.0/20"}, 443: {"140.82.112.0/20"}})
-	eventually("metrics", closed)
-	require.EventuallyWithT(t, func(ct *assert.CollectT) {
-		assert.Nil(ct, meta.FindStatusCondition(getPlugin("github").Status.Conditions, ConditionEgressHostsEnforced))
-	}, 10*time.Second, 50*time.Millisecond)
-	generation = getPlugin("github").Generation
-	require.NoError(t, syncer.SyncInstallation(ctx, mm))
-	assert.Equal(t, generation, getPlugin("github").Generation)
+	eventually("github", map[int32][]string{8444: {"pods"}, 53: nil, 80: {"140.82.112.0/20"}, 443: {"140.82.112.0/20"}}, "")
+	eventually("metrics", closed, "")
 }
 
 func TestCiliumPolicyIsDeletedWithItsHosts(t *testing.T) {

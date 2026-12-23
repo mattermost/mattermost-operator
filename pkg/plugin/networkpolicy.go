@@ -83,7 +83,7 @@ func BuildNetworkPolicy(p *mmv2alpha1.MattermostPlugin) *networkingv1.NetworkPol
 	}
 
 	// A v1 plugin keeps the network access that it has inside Mattermost.
-	if p.IsRunner() {
+	if p.IsRunner() || UnrestrictedByDefault(p) {
 		return &networkingv1.NetworkPolicy{
 			ObjectMeta: meta,
 			Spec: networkingv1.NetworkPolicySpec{
@@ -177,11 +177,19 @@ func BuildNetworkPolicy(p *mmv2alpha1.MattermostPlugin) *networkingv1.NetworkPol
 	}
 }
 
-// UnenforcedEgressHosts returns the approved hosts if the generated policy opens every public
-// address in their place, because a NetworkPolicy can't name a host.
+// UnrestrictedByDefault reports whether a native plugin's egress is open because it has approved
+// hosts, which a NetworkPolicy can't name, and no cluster admin configured its egress.
+func UnrestrictedByDefault(p *mmv2alpha1.MattermostPlugin) bool {
+	policy := p.Spec.NetworkPolicy
+	return !p.IsRunner() && len(sortedUnique(p.Spec.EgressHosts)) > 0 &&
+		policy.ExistingPolicy == "" && policy.CustomPolicy == nil && policy.Egress == nil
+}
+
+// UnenforcedEgressHosts returns the approved hosts if a cluster admin configured the egress without
+// an FQDN engine, so that the policy opens every public address in their place.
 func UnenforcedEgressHosts(p *mmv2alpha1.MattermostPlugin) []string {
 	policy := p.Spec.NetworkPolicy
-	if p.IsRunner() || policy.ExistingPolicy != "" || policy.CustomPolicy != nil ||
+	if p.IsRunner() || UnrestrictedByDefault(p) || policy.ExistingPolicy != "" || policy.CustomPolicy != nil ||
 		(policy.Egress != nil && policy.Egress.FQDNEngine == FQDNEngineCilium) {
 		return nil
 	}
@@ -192,6 +200,9 @@ func UnenforcedEgressHosts(p *mmv2alpha1.MattermostPlugin) []string {
 	return hosts
 }
 
+// internalDomains are the endings that Core refuses in egress_hosts.
+var internalDomains = []string{".internal", ".local", ".localhost", ".svc"}
+
 func validEgressHost(host string) bool {
 	if host == AnyPublicHost {
 		return true
@@ -199,7 +210,9 @@ func validEgressHost(host string) bool {
 	if _, err := netip.ParseAddr(host); err == nil {
 		return false
 	}
-	return len(validation.IsDNS1123Subdomain(strings.TrimPrefix(host, "*."))) == 0
+	name := strings.TrimPrefix(host, "*.")
+	return strings.Contains(name, ".") && len(validation.IsDNS1123Subdomain(name)) == 0 &&
+		!slices.ContainsFunc(internalDomains, func(d string) bool { return strings.HasSuffix(name, d) })
 }
 
 // ipBlockPeers leaves out a CIDR that is excluded completely. The API server refuses an exception
