@@ -28,11 +28,13 @@ const (
 	PortDNS    int32 = 53
 
 	// Runtime mount paths fixed by the Plugin v2 contract.
-	MountPathTLS            = "/var/run/secrets/mattermost/tls"
-	MountPathPluginSecrets  = "/var/run/secrets/mattermost/plugin-secrets"
-	MountPathTmp            = "/tmp"
-	MountPathBundle         = "/var/run/mattermost/bundle"
-	MountPathPluginBundle   = "/run/plugin-bundle"
+	MountPathTLS           = "/var/run/secrets/mattermost/tls"
+	MountPathPluginSecrets = "/var/run/secrets/mattermost/plugin-secrets"
+	MountPathTmp           = "/tmp"
+	MountPathBundle        = "/var/run/mattermost/bundle"
+	MountPathPluginBundle  = "/run/plugin-bundle"
+	// PathPluginExecutable is where the loader links the plugin's executable for the node's architecture.
+	PathPluginExecutable    = MountPathPluginBundle + "/.executable"
 	MountPathRunnerWorkDir  = "/var/run/mattermost/work"
 	MountPathPluginRegistry = "/var/run/mattermost/plugin-registry"
 
@@ -51,6 +53,8 @@ const (
 	EnvLoaderTLSCert      = "PLUGIN_TLS_CERT"
 	EnvLoaderTLSKey       = "PLUGIN_TLS_KEY"
 	EnvLoaderTLSCA        = "PLUGIN_TLS_CA"
+	// EnvLoaderExecutableLink makes the loader look up the executable in the plugin manifest.
+	EnvLoaderExecutableLink = "PLUGIN_EXECUTABLE_LINK"
 
 	// Environment variable names shared with the Core SDK and plugin-runner.
 	EnvPluginMode        = "MM_PLUGIN_MODE"

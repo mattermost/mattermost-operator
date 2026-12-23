@@ -7,8 +7,6 @@ import (
 	"cmp"
 	"fmt"
 	"math"
-	"path"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -145,9 +143,7 @@ func BuildDeploymentWithImages(p *mmv2alpha1.MattermostPlugin, tlsSecretName str
 			containerImage = cmp.Or(containerImage, bundle.RunnerImage, defaultRunnerImage, mmv2alpha1.DefaultRunnerImage)
 		} else if containerImage == "" {
 			containerImage = loaderImage
-			containerCommand = []string{
-				path.Join(MountPathPluginBundle, p.Spec.PluginID, "server", "dist", "plugin-linux-"+runtime.GOARCH),
-			}
+			containerCommand = []string{PathPluginExecutable}
 		}
 
 		volumes = append(volumes, emptyDirVolume(PluginBundleVolumeName, bundleLimit))
@@ -177,6 +173,9 @@ func BuildDeploymentWithImages(p *mmv2alpha1.MattermostPlugin, tlsSecretName str
 			{Name: EnvLoaderTLSCert, Value: MountPathTLS + "/tls.crt"},
 			{Name: EnvLoaderTLSKey, Value: MountPathTLS + "/tls.key"},
 			{Name: EnvLoaderTLSCA, Value: MountPathTLS + "/ca.crt"},
+		}
+		if containerCommand != nil {
+			loaderEnv = append(loaderEnv, corev1.EnvVar{Name: EnvLoaderExecutableLink, Value: PathPluginExecutable})
 		}
 		if isRunner {
 			// Agents, Boards and Legal Hold exceed the loader's default of 128 MiB. Core serves up to 256 MiB.

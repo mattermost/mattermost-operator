@@ -6,7 +6,6 @@ package plugin
 import (
 	"fmt"
 	"math"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -428,12 +427,13 @@ func TestBuildPluginDeploymentWithBundleLoader(t *testing.T) {
 		initEnv[e.Name] = e.Value
 	}
 	assert.Equal(t, map[string]string{
-		"PLUGIN_BUNDLE_URL":    bundleURL,
-		"PLUGIN_BUNDLE_SHA256": bundleSHA,
-		"PLUGIN_BUNDLE_DIR":    MountPathPluginBundle,
-		"PLUGIN_TLS_CERT":      MountPathTLS + "/tls.crt",
-		"PLUGIN_TLS_KEY":       MountPathTLS + "/tls.key",
-		"PLUGIN_TLS_CA":        MountPathTLS + "/ca.crt",
+		"PLUGIN_BUNDLE_URL":      bundleURL,
+		"PLUGIN_BUNDLE_SHA256":   bundleSHA,
+		"PLUGIN_BUNDLE_DIR":      MountPathPluginBundle,
+		"PLUGIN_EXECUTABLE_LINK": "/run/plugin-bundle/.executable",
+		"PLUGIN_TLS_CERT":        MountPathTLS + "/tls.crt",
+		"PLUGIN_TLS_KEY":         MountPathTLS + "/tls.key",
+		"PLUGIN_TLS_CA":          MountPathTLS + "/ca.crt",
 	}, initEnv)
 
 	require.NotNil(t, initC.SecurityContext)
@@ -466,9 +466,7 @@ func TestBuildPluginDeploymentWithBundleLoader(t *testing.T) {
 	require.Len(t, podSpec.Containers, 1)
 	mainC := podSpec.Containers[0]
 	assert.Equal(t, "registry.example.com/plugin-v2-loader:v2.1.0", mainC.Image)
-	assert.Equal(t, []string{
-		MountPathPluginBundle + "/com.mattermost.demo/server/dist/plugin-linux-" + runtime.GOARCH,
-	}, mainC.Command)
+	assert.Equal(t, []string{"/run/plugin-bundle/.executable"}, mainC.Command)
 	assert.True(t, *mainC.SecurityContext.ReadOnlyRootFilesystem)
 	foundMainBundleMount := false
 	for _, m := range mainC.VolumeMounts {
@@ -488,6 +486,9 @@ func TestBuildPluginDeploymentWithBundleLoader(t *testing.T) {
 	depWithImage := BuildDeploymentWithImages(p, tlsSecret, nil, nil, "registry.example.com/plugin-v2-loader:v2.1.0", "")
 	assert.Equal(t, p.Spec.Image, depWithImage.Spec.Template.Spec.Containers[0].Image)
 	assert.Empty(t, depWithImage.Spec.Template.Spec.Containers[0].Command)
+	for _, e := range depWithImage.Spec.Template.Spec.InitContainers[0].Env {
+		assert.NotEqual(t, EnvLoaderExecutableLink, e.Name, "the image brings its own executable, so the bundle needs none")
+	}
 
 	// Native v2 bundle plugin must NOT set MM_PLUGIN_V1_SUPERVISE.
 	mainEnv := map[string]string{}
