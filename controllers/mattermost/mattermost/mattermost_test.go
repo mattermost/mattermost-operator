@@ -195,6 +195,18 @@ func TestCheckMattermost(t *testing.T) {
 		assert.Equal(t, original.GetName(), found.GetName())
 		assert.Equal(t, original.GetNamespace(), found.GetNamespace())
 		assert.Equal(t, original.Rules, found.Rules)
+		assert.NotContains(t, found.Rules, rbacv1.PolicyRule{
+			Verbs:     []string{"get", "list", "watch"},
+			APIGroups: []string{"discovery.k8s.io"},
+			Resources: []string{"endpointslices"},
+		})
+
+		mmWithV2 := mm.DeepCopy()
+		mmWithV2.Spec.PluginV2 = &mmv1beta.PluginV2{Enabled: true}
+		err = reconciler.checkMattermostRole(mmWithV2, logger)
+		require.NoError(t, err)
+		err = reconciler.Client.Get(context.TODO(), types.NamespacedName{Name: mmName, Namespace: mmNamespace}, found)
+		require.NoError(t, err)
 		assert.Contains(t, found.Rules, rbacv1.PolicyRule{
 			Verbs:     []string{"get", "list", "watch"},
 			APIGroups: []string{"discovery.k8s.io"},

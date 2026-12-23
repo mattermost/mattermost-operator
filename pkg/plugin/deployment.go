@@ -7,6 +7,8 @@ import (
 	"cmp"
 	"fmt"
 	"math"
+	"path"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -117,6 +119,7 @@ func BuildDeploymentWithImages(p *mmv2alpha1.MattermostPlugin, tlsSecretName str
 
 	var podAnnotations map[string]string
 	var initContainers []corev1.Container
+	var containerCommand []string
 	containerImage := p.Spec.Image
 
 	if isRunner {
@@ -140,8 +143,11 @@ func BuildDeploymentWithImages(p *mmv2alpha1.MattermostPlugin, tlsSecretName str
 		loaderImage := cmp.Or(bundle.LoaderImage, defaultLoaderImage, mmv2alpha1.DefaultLoaderImage)
 		if isRunner {
 			containerImage = cmp.Or(containerImage, bundle.RunnerImage, defaultRunnerImage, mmv2alpha1.DefaultRunnerImage)
-		} else {
-			containerImage = cmp.Or(containerImage, loaderImage)
+		} else if containerImage == "" {
+			containerImage = loaderImage
+			containerCommand = []string{
+				path.Join(MountPathPluginBundle, p.Spec.PluginID, "server", "dist", "plugin-linux-"+runtime.GOARCH),
+			}
 		}
 
 		volumes = append(volumes, emptyDirVolume(PluginBundleVolumeName, bundleLimit))
@@ -277,6 +283,7 @@ func BuildDeploymentWithImages(p *mmv2alpha1.MattermostPlugin, tlsSecretName str
 	container := corev1.Container{
 		Name:            "plugin",
 		Image:           containerImage,
+		Command:         containerCommand,
 		ImagePullPolicy: p.Spec.ImagePullPolicy,
 		Ports: []corev1.ContainerPort{
 			{Name: "mtls", ContainerPort: HooksPort(p), Protocol: corev1.ProtocolTCP},

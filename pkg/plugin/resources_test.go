@@ -6,6 +6,8 @@ package plugin
 import (
 	"fmt"
 	"math"
+	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -460,10 +462,13 @@ func TestBuildPluginDeploymentWithBundleLoader(t *testing.T) {
 	}
 	assert.True(t, foundBundleVol, "Deployment must declare plugin-bundle emptyDir volume")
 
-	// Without spec.image, a native bundle plugin runs from the loader image.
+	// Without spec.image, a native bundle plugin runs the extracted binary on the loader base image.
 	require.Len(t, podSpec.Containers, 1)
 	mainC := podSpec.Containers[0]
 	assert.Equal(t, "registry.example.com/plugin-v2-loader:v2.1.0", mainC.Image)
+	assert.Equal(t, []string{
+		MountPathPluginBundle + "/com.mattermost.demo/server/dist/plugin-linux-" + runtime.GOARCH,
+	}, mainC.Command)
 	assert.True(t, *mainC.SecurityContext.ReadOnlyRootFilesystem)
 	foundMainBundleMount := false
 	for _, m := range mainC.VolumeMounts {
@@ -477,6 +482,12 @@ func TestBuildPluginDeploymentWithBundleLoader(t *testing.T) {
 	p.Spec.Bundle.LoaderImage = "custom.registry.io/my-loader:v9"
 	depOverride := BuildDeploymentWithImages(p, tlsSecret, nil, nil, "registry.example.com/plugin-v2-loader:v2.1.0", "")
 	assert.Equal(t, "custom.registry.io/my-loader:v9", depOverride.Spec.Template.Spec.InitContainers[0].Image)
+
+	// With spec.image set, the main container uses the image's own entrypoint.
+	p.Spec.Image = "registry.example.com/demo@sha256:" + strings.Repeat("c", 64)
+	depWithImage := BuildDeploymentWithImages(p, tlsSecret, nil, nil, "registry.example.com/plugin-v2-loader:v2.1.0", "")
+	assert.Equal(t, p.Spec.Image, depWithImage.Spec.Template.Spec.Containers[0].Image)
+	assert.Empty(t, depWithImage.Spec.Template.Spec.Containers[0].Command)
 
 	// Native v2 bundle plugin must NOT set MM_PLUGIN_V1_SUPERVISE.
 	mainEnv := map[string]string{}

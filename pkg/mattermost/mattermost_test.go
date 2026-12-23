@@ -365,10 +365,9 @@ func TestGenerateRBACResources(t *testing.T) {
 	require.Equal(t, roleName, role.Name)
 	require.Equal(t, mattermost.Namespace, role.Namespace)
 	require.Equal(t, 1, len(role.OwnerReferences))
-	require.Equal(t, 2, len(role.Rules))
-	require.Equal(t, []string{"discovery.k8s.io"}, role.Rules[1].APIGroups)
-	require.Equal(t, []string{"endpointslices"}, role.Rules[1].Resources)
-	require.Equal(t, []string{"get", "list", "watch"}, role.Rules[1].Verbs)
+	require.Equal(t, 1, len(role.Rules))
+	require.Equal(t, []string{"batch"}, role.Rules[0].APIGroups)
+	require.Equal(t, []string{"jobs"}, role.Rules[0].Resources)
 
 	roleBinding := GenerateRoleBinding(mattermost, roleName, saName)
 	require.Equal(t, roleName, roleBinding.Name)

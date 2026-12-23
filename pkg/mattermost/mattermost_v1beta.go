@@ -655,24 +655,27 @@ func GenerateRoleV1Beta(mattermost *mmv1beta.Mattermost, roleName string) *rbacv
 			Namespace:       mattermost.Namespace,
 			OwnerReferences: MattermostOwnerReference(mattermost),
 		},
-		Rules: mattermostRolePermissions(),
+		Rules: mattermostRolePermissions(mattermost.Spec.PluginV2 != nil && mattermost.Spec.PluginV2.Enabled),
 	}
 }
 
-func mattermostRolePermissions() []rbacv1.PolicyRule {
-	return []rbacv1.PolicyRule{
+func mattermostRolePermissions(pluginV2Enabled bool) []rbacv1.PolicyRule {
+	rules := []rbacv1.PolicyRule{
 		{
 			Verbs:         []string{"get", "list", "watch"},
 			APIGroups:     []string{"batch"},
 			Resources:     []string{"jobs"},
 			ResourceNames: []string{SetupJobName},
 		},
-		{
+	}
+	if pluginV2Enabled {
+		rules = append(rules, rbacv1.PolicyRule{
 			Verbs:     []string{"get", "list", "watch"},
 			APIGroups: []string{"discovery.k8s.io"},
 			Resources: []string{"endpointslices"},
-		},
+		})
 	}
+	return rules
 }
 
 // GenerateRoleBindingV1Beta returns the RoleBinding for Mattermost

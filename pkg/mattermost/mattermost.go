@@ -456,7 +456,7 @@ func GenerateRole(mattermost *mattermostv1alpha1.ClusterInstallation, roleName s
 			Namespace:       mattermost.Namespace,
 			OwnerReferences: ClusterInstallationOwnerReference(mattermost),
 		},
-		Rules: mattermostRolePermissions(),
+		Rules: mattermostRolePermissions(false),
 	}
 }
 
