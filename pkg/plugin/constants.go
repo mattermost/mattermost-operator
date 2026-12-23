@@ -25,7 +25,6 @@ const (
 
 	// Runtime mount paths fixed by the Plugin v2 contract.
 	MountPathTLS            = "/var/run/secrets/mattermost/tls"
-	MountPathDB             = "/var/run/secrets/mattermost/db"
 	MountPathPluginSecrets  = "/var/run/secrets/mattermost/plugin-secrets"
 	MountPathTmp            = "/tmp"
 	MountPathBundle         = "/var/run/mattermost/bundle"
@@ -46,32 +45,21 @@ const (
 	EnvLoaderTLSKey       = "PLUGIN_TLS_KEY"
 	EnvLoaderTLSCA        = "PLUGIN_TLS_CA"
 
-	PrimaryDSNFile = MountPathDB + "/primary.dsn"
-	ReplicaDSNFile = MountPathDB + "/replica.dsn"
-	SessionDSNFile = MountPathDB + "/session.dsn"
-
 	// Environment variable names shared with the Core SDK and plugin-runner.
-	EnvPluginMode                = "MM_PLUGIN_MODE"
-	EnvPluginListenAddr          = pluginv2contract.EnvHooksListenAddr
-	EnvPluginProbeAddr           = "MM_PLUGIN_PROBE_ADDR"
-	EnvPluginGatewayURL          = "MM_CORE_GATEWAY_URL"
-	EnvCoreGatewaySAN            = pluginv2contract.EnvGatewaySAN
-	EnvPluginTLSDir              = pluginv2contract.EnvTLSDir
-	EnvPluginDBDSNFile           = pluginv2contract.EnvDBDSNFile
-	EnvPluginDBReplicaDSNFile    = "MM_PLUGIN_DB_REPLICA_DSN_FILE"
-	EnvPluginDBSessionDSNFile    = "MM_PLUGIN_DB_SESSION_DSN_FILE"
-	EnvPluginDBAccess            = pluginv2contract.EnvDBAccess
-	EnvPluginDBIsolation         = pluginv2contract.EnvDBIsolation
-	EnvPluginLegacySharedDBOptIn = "MM_PLUGIN_LEGACY_SHARED_DB_OPT_IN"
-	EnvPluginSecretsDir          = "MM_PLUGIN_SECRETS_DIR"
-	EnvPluginPoolDivisor         = "MM_PLUGIN_POOL_DIVISOR"
-	EnvPluginDBPoolerMode        = "MM_PLUGIN_DB_POOLER_MODE"
-	EnvPluginID                  = pluginv2contract.EnvPluginID
-	EnvPluginVersion             = pluginv2contract.EnvPluginVersion
-	EnvPermissionsSHA256         = pluginv2contract.EnvPermissionsSHA256
-	EnvPluginRuntime             = "MM_PLUGIN_RUNTIME"
-	EnvPluginBundleDir           = "MM_PLUGIN_BUNDLE_DIR"
-	EnvPluginV1Supervise         = "MM_PLUGIN_V1_SUPERVISE"
+	EnvPluginMode        = "MM_PLUGIN_MODE"
+	EnvPluginListenAddr  = pluginv2contract.EnvHooksListenAddr
+	EnvPluginProbeAddr   = "MM_PLUGIN_PROBE_ADDR"
+	EnvPluginGatewayURL  = "MM_CORE_GATEWAY_URL"
+	EnvCoreGatewaySAN    = pluginv2contract.EnvGatewaySAN
+	EnvPluginTLSDir      = pluginv2contract.EnvTLSDir
+	EnvPluginSecretsDir  = "MM_PLUGIN_SECRETS_DIR"
+	EnvPluginPoolDivisor = "MM_PLUGIN_POOL_DIVISOR"
+	EnvPluginID          = pluginv2contract.EnvPluginID
+	EnvPluginVersion     = pluginv2contract.EnvPluginVersion
+	EnvPermissionsSHA256 = pluginv2contract.EnvPermissionsSHA256
+	EnvPluginRuntime     = "MM_PLUGIN_RUNTIME"
+	EnvPluginBundleDir   = "MM_PLUGIN_BUNDLE_DIR"
+	EnvPluginV1Supervise = "MM_PLUGIN_V1_SUPERVISE"
 
 	// MM_PLUGIN_MODE values matching the Core SDK's sdk.ModeLocal and sdk.ModeMTLS.
 	PluginModeLocal = "local"

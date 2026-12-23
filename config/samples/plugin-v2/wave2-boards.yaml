@@ -14,12 +14,9 @@ spec:
   hasClosedGuard: true
   cutover:
     enabled: true
+  privilegedApproved: true
   database:
-    access: own_tables
-    poolerMode: transaction
-    maxOpenConns: 16
-    provisioner:
-      image: mattermost/plugin-db-provisioner:v2.0.0
-      coreDBSecretName: mm-example-db
+    # The plugin gets the installation's own database Secret and can read and change all of its data.
+    access: all_tables
   tls:
     mode: operator-ca

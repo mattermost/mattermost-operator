@@ -26,11 +26,12 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
-
-	pluginv2contract "github.com/mattermost/mattermost/server/public/pluginv2/contract"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
 	mmv1beta "github.com/mattermost/mattermost-operator/apis/mattermost/v1beta1"
 	mmv2alpha1 "github.com/mattermost/mattermost-operator/apis/mattermost/v2alpha1"
@@ -44,7 +45,6 @@ const (
 	ConditionApprovalRequired           = "ApprovalRequired"
 	ConditionPrivilegedApprovalRequired = "PrivilegedApprovalRequired"
 	ConditionPreflightFailed            = "PreflightFailed"
-	ConditionRotationStalled            = "RotationStalled"
 	ConditionTLSReady                   = "TLSReady"
 	ConditionDBReady                    = "DatabaseReady"
 	ConditionPluginV2Enabled            = "PluginV2Enabled"
@@ -110,6 +110,9 @@ func (r *MattermostPluginReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Owns(&policyv1.PodDisruptionBudget{}).
 		Owns(&autoscalingv2.HorizontalPodAutoscaler{}).
 		Owns(&batchv1.Job{}).
+		Watches(&corev1.Secret{}, handler.EnqueueRequestsFromMapFunc(r.pluginsUsingDatabaseSecret)).
+		Watches(&mmv1beta.Mattermost{}, handler.EnqueueRequestsFromMapFunc(r.pluginsOfMattermost),
+			builder.WithPredicates(predicate.Or(predicate.GenerationChangedPredicate{}, predicate.AnnotationChangedPredicate{}))).
 		WithOptions(controller.Options{MaxConcurrentReconciles: concurrency}).
 		Complete(r)
 }
@@ -142,7 +145,6 @@ func (r *MattermostPluginReconciler) Reconcile(ctx context.Context, req ctrl.Req
 
 	p.Status.ObservedGeneration = p.Generation
 	p.Status.DNSSlug = mmv2alpha1.DNSSlug(p.Spec.PluginID)
-	p.Status.PGSlug = mmv2alpha1.PGSlug(p.Spec.PluginID)
 	p.Status.ServiceName = mmv2alpha1.ResourceName(p.Spec.PluginID)
 	p.Status.SAN = mmv2alpha1.PluginSAN(p.Spec.PluginID, p.Namespace)
 
@@ -173,6 +175,18 @@ func (r *MattermostPluginReconciler) Reconcile(ctx context.Context, req ctrl.Req
 		r.setCondition(p, ConditionApprovalRequired, metav1.ConditionFalse, "Approved", "Required capabilities and permissions hash acknowledged")
 	}
 
+	if reason, message := pluginres.RefusedDatabaseUse(p, mm); reason != "" {
+		reqLogger.Info("Stopping plugin with refused database use", "pluginID", p.Spec.PluginID, "reason", reason)
+		if err := r.stopPlugin(ctx, p); err != nil {
+			return ctrl.Result{}, fmt.Errorf("stop plugin with refused database use: %w", err)
+		}
+		if err := r.reconcileRegistryConfigMap(ctx, mm); err != nil {
+			return ctrl.Result{}, fmt.Errorf("reconcile registry ConfigMap: %w", err)
+		}
+		p.Status.Database = nil
+		return r.blockDatabase(ctx, p, reason, message)
+	}
+
 	if reason := checkVersionSkew(p, mm); reason != "" {
 		reqLogger.Info("Rejecting Mode 2 plugin-runner rollout due to version skew", "reason", reason)
 		return r.blockRollout(ctx, p, mmv2alpha1.PluginStateSkewRejected, "VersionSkewDetected", reason, ConditionVersionSkew)
@@ -182,14 +196,6 @@ func (r *MattermostPluginReconciler) Reconcile(ctx context.Context, req ctrl.Req
 	if err := pluginres.ValidateDigestPinned(p); err != nil {
 		reqLogger.Info("Rejecting plugin rollout due to unpinned Mode 4 image", "reason", err.Error())
 		return r.blockRollout(ctx, p, mmv2alpha1.PluginStateFailed, "UnpinnedImage", err.Error(), ConditionPreflightFailed)
-	}
-	if err := pluginres.ValidateDatabaseAccess(p); err != nil {
-		reqLogger.Info("Rejecting plugin rollout due to unsupported database access", "reason", err.Error())
-		return r.blockRollout(ctx, p, mmv2alpha1.PluginStateFailed, "UnsupportedDatabaseAccess", err.Error(), ConditionPreflightFailed)
-	}
-	if err := pluginres.ValidateDatabaseBudget(p); err != nil {
-		reqLogger.Info("Rejecting plugin rollout due to DB budget preflight failure", "reason", err.Error())
-		return r.blockRollout(ctx, p, mmv2alpha1.PluginStateFailed, "InvalidDatabaseBudget", err.Error(), ConditionPreflightFailed)
 	}
 	if err := pluginres.ValidateClosedGuardReplicas(p); err != nil {
 		reqLogger.Info("Rejecting closed-guard Mode 4 rollout with fewer than 2 replicas", "reason", err.Error())
@@ -236,15 +242,20 @@ func (r *MattermostPluginReconciler) Reconcile(ctx context.Context, req ctrl.Req
 	p.Status.TLS = tlsStatus
 	r.setCondition(p, ConditionTLSReady, metav1.ConditionTrue, "TLSReady", "mTLS certificate secret is valid")
 
-	dbSecretName, dbStatus, err := r.reconcileDatabase(ctx, p)
+	db, err := r.reconcileDatabase(ctx, p, mm)
+	if errors.Is(err, pluginres.ErrDatabaseUnavailable) {
+		return r.blockDatabase(ctx, p, "DatabaseSecretUnavailable", err.Error())
+	}
 	if err != nil {
-		r.setCondition(p, ConditionDBReady, metav1.ConditionFalse, "DBError", err.Error())
-		p.Status.State = mmv2alpha1.PluginStateFailed
-		_ = r.Status().Update(ctx, p)
 		return ctrl.Result{}, fmt.Errorf("reconcile database: %w", err)
 	}
-	p.Status.Database = dbStatus
-	r.setCondition(p, ConditionDBReady, metav1.ConditionTrue, "DBReady", "Database configuration reconciled")
+	if db == nil {
+		p.Status.Database = nil
+		r.setCondition(p, ConditionDBReady, metav1.ConditionTrue, "NoDatabaseAccess", "The plugin has no database access")
+	} else {
+		p.Status.Database = &mmv2alpha1.PluginDatabaseStatus{SecretName: db.Name}
+		r.setCondition(p, ConditionDBReady, metav1.ConditionTrue, "DatabaseSecretFound", "The plugin uses Mattermost's database Secret")
+	}
 
 	if err = r.reconcileServiceAccount(ctx, p); err != nil {
 		return ctrl.Result{}, fmt.Errorf("reconcile ServiceAccount: %w", err)
@@ -270,7 +281,7 @@ func (r *MattermostPluginReconciler) Reconcile(ctx context.Context, req ctrl.Req
 	}
 
 	// The OnInstall Job must succeed before the Deployment rolls.
-	installJob := pluginres.BuildOnInstallJob(p, tlsSecretName, dbSecretName, r.DefaultLoaderImage, r.DefaultRunnerImage)
+	installJob := pluginres.BuildOnInstallJob(p, tlsSecretName, db, r.DefaultLoaderImage, r.DefaultRunnerImage)
 	if previous := p.Status.OnInstallJobName; previous != "" && (installJob == nil || installJob.Name != previous) {
 		if err = r.expireOnInstallJob(ctx, types.NamespacedName{Name: previous, Namespace: p.Namespace}); err != nil {
 			return ctrl.Result{}, fmt.Errorf("expire previous OnInstall Job: %w", err)
@@ -292,7 +303,7 @@ func (r *MattermostPluginReconciler) Reconcile(ctx context.Context, req ctrl.Req
 		}
 	}
 
-	dep, err := r.reconcileDeployment(ctx, p, tlsSecretName, dbSecretName)
+	dep, err := r.reconcileDeployment(ctx, p, tlsSecretName, db)
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("reconcile Deployment: %w", err)
 	}
@@ -339,6 +350,11 @@ func (r *MattermostPluginReconciler) blockRollout(ctx context.Context, p *mmv2al
 	}
 	r.setCondition(p, ConditionReady, metav1.ConditionFalse, reason, msg)
 	return ctrl.Result{}, r.Status().Update(ctx, p)
+}
+
+func (r *MattermostPluginReconciler) blockDatabase(ctx context.Context, p *mmv2alpha1.MattermostPlugin, reason, msg string) (ctrl.Result, error) {
+	r.setCondition(p, ConditionDBReady, metav1.ConditionFalse, reason, msg)
+	return r.blockRollout(ctx, p, mmv2alpha1.PluginStateFailed, reason, msg)
 }
 
 // stopPlugin deletes everything that runs the plugin's code. The NetworkPolicy stays, because the
@@ -497,115 +513,64 @@ func (r *MattermostPluginReconciler) reconcilePluginTLS(ctx context.Context, p *
 	}, nil
 }
 
-func (r *MattermostPluginReconciler) reconcileDatabase(ctx context.Context, p *mmv2alpha1.MattermostPlugin) (string, *mmv2alpha1.PluginDatabaseStatus, error) {
+// reconcileDatabase returns the database Secret that the plugin pod must mount, or nil for a plugin
+// without database access.
+func (r *MattermostPluginReconciler) reconcileDatabase(ctx context.Context, p *mmv2alpha1.MattermostPlugin, mm *mmv1beta.Mattermost) (*pluginres.DatabaseSecret, error) {
 	if !p.RequiresDatabase() {
-		return "", &mmv2alpha1.PluginDatabaseStatus{
-			RotationState: mmv2alpha1.RotationStateIdle,
-		}, nil
+		return nil, nil
 	}
-
-	isolation := string(pluginv2contract.IsolationForDatabaseAccess(string(p.DatabaseAccess())))
-
-	if p.Spec.Database.ExistingSecret != "" {
-		return p.Spec.Database.ExistingSecret, &mmv2alpha1.PluginDatabaseStatus{
-			RotationState:  mmv2alpha1.RotationStateIdle,
-			SecretName:     p.Spec.Database.ExistingSecret,
-			IsolationLevel: isolation,
-		}, nil
+	source, err := pluginres.CoreDatabaseSource(mm)
+	if err != nil {
+		return nil, err
 	}
-	if p.Spec.Database.ExternalDsnSecret != "" {
-		return p.Spec.Database.ExternalDsnSecret, &mmv2alpha1.PluginDatabaseStatus{
-			RotationState:  mmv2alpha1.RotationStateIdle,
-			SecretName:     p.Spec.Database.ExternalDsnSecret,
-			IsolationLevel: "external-unverified",
-		}, nil
-	}
-
-	dbSecretName := mmv2alpha1.DBSecretName(p.Spec.PluginID)
-	status := mmv2alpha1.PluginDatabaseStatus{
-		RotationState:  mmv2alpha1.RotationStateIdle,
-		ActiveSlot:     "a",
-		DSNGeneration:  1,
-		SecretName:     dbSecretName,
-		IsolationLevel: isolation,
-	}
-	if p.Status.Database != nil && p.Status.Database.DSNGeneration > 0 {
-		status = *p.Status.Database.DeepCopy()
-		status.SecretName = dbSecretName
-		status.IsolationLevel = isolation
-	}
-
-	if pluginres.NeedsProvisionerJob(p) {
-		provisioned, err := r.ensureProvisioned(ctx, p, &status)
-		if err != nil {
-			return "", nil, err
-		}
-		if !provisioned {
-			return dbSecretName, &status, nil
-		}
-
-		rotateSucceeded := status.RotationState == mmv2alpha1.RotationStateOverlapping &&
-			r.isJobSucceeded(ctx, p.Namespace, status.ProvisionerJobName)
-		disableSucceeded := status.RotationState == mmv2alpha1.RotationStateConverged && status.DisableJobName != "" &&
-			r.isJobSucceeded(ctx, p.Namespace, status.DisableJobName)
-		replicasConverged := p.Status.ReadyReplicas >= p.EffectiveReplicas() && p.Status.ReadyReplicas > 0
-
-		decision := pluginres.EvaluateRotation(p, status, rotateSucceeded, disableSucceeded, replicasConverged, r.now())
-		status = decision.NextStatus
-
-		if decision.Stalled {
-			r.setCondition(p, ConditionRotationStalled, metav1.ConditionTrue, "GraceWindowExceeded", decision.StallMsg)
-		} else {
-			r.setCondition(p, ConditionRotationStalled, metav1.ConditionFalse, "RotationHealthy", "No rotation stall")
-		}
-
-		if decision.JobAction != "" {
-			actionJob := pluginres.BuildProvisionerActionJob(p, decision.JobGen, decision.JobAction, decision.JobSlot)
-			if err := r.ensureJobExists(ctx, p, actionJob); err != nil {
-				return "", nil, err
-			}
-			if decision.JobAction == pluginres.ProvisionerActionRotate {
-				status.ProvisionerJobName = actionJob.Name
-			} else if decision.JobAction == pluginres.ProvisionerActionDisable {
-				status.DisableJobName = actionJob.Name
-			}
-		}
-	}
-
-	return dbSecretName, &status, nil
-}
-
-// ensureProvisioned runs the ensure Job when the plugin's runtime or database access is not the
-// one its roles were provisioned for, and reports whether they are up to date. The Job sets a new
-// password on the active slot, so it never runs again without need or during a rotation.
-func (r *MattermostPluginReconciler) ensureProvisioned(ctx context.Context, p *mmv2alpha1.MattermostPlugin, status *mmv2alpha1.PluginDatabaseStatus) (bool, error) {
-	want := pluginres.ProvisionedFor(p)
-	rotating := status.RotationState == mmv2alpha1.RotationStateOverlapping || status.RotationState == mmv2alpha1.RotationStateConverged
-	if status.ProvisionedFor == want || rotating {
-		return true, nil
-	}
-	status.ProvisionedFor = ""
-
-	job := pluginres.BuildProvisionerJob(p, 1, status.ActiveSlot)
-	status.ProvisionerJobName = job.Name
-	existing := &batchv1.Job{}
-	err := r.Get(ctx, client.ObjectKeyFromObject(job), existing)
+	secret := &corev1.Secret{}
+	err = r.Get(ctx, types.NamespacedName{Name: source.SecretName, Namespace: mm.Namespace}, secret)
 	if k8sErrors.IsNotFound(err) {
-		return false, r.createOwned(ctx, p, job)
+		return nil, pluginres.DatabaseError("Mattermost's database Secret %q does not exist", source.SecretName)
 	}
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	if existing.Annotations[pluginres.AnnotationProvisionedFor] != want {
-		// The deletion event triggers the reconcile that creates the new Job.
-		err = r.Delete(ctx, existing, client.PropagationPolicy(metav1.DeletePropagationForeground))
-		return false, client.IgnoreNotFound(err)
+	return source.Select(secret)
+}
+
+// pluginsUsingDatabaseSecret maps a Secret to the plugins that mount it as Mattermost's database Secret.
+func (r *MattermostPluginReconciler) pluginsUsingDatabaseSecret(ctx context.Context, secret client.Object) []ctrl.Request {
+	var plugins mmv2alpha1.MattermostPluginList
+	if err := r.List(ctx, &plugins, client.InNamespace(secret.GetNamespace())); err != nil {
+		r.Log.Error(err, "Unable to list plugins for a changed Secret", "namespace", secret.GetNamespace())
+		return nil
 	}
-	if existing.Status.Succeeded == 0 {
-		return false, nil
+	var requests []ctrl.Request
+	for i := range plugins.Items {
+		p := &plugins.Items[i]
+		if !p.RequiresDatabase() {
+			continue
+		}
+		mm := &mmv1beta.Mattermost{}
+		if err := r.Get(ctx, types.NamespacedName{Name: p.Spec.MattermostRef.Name, Namespace: p.Namespace}, mm); err != nil {
+			continue // The plugin is reconciled when its Mattermost appears.
+		}
+		if source, err := pluginres.CoreDatabaseSource(mm); err == nil && source.SecretName == secret.GetName() {
+			requests = append(requests, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(p)})
+		}
 	}
-	status.ProvisionedFor = want
-	return true, nil
+	return requests
+}
+
+func (r *MattermostPluginReconciler) pluginsOfMattermost(ctx context.Context, mm client.Object) []ctrl.Request {
+	var plugins mmv2alpha1.MattermostPluginList
+	if err := r.List(ctx, &plugins, client.InNamespace(mm.GetNamespace())); err != nil {
+		r.Log.Error(err, "Unable to list plugins for a changed Mattermost", "namespace", mm.GetNamespace())
+		return nil
+	}
+	var requests []ctrl.Request
+	for i := range plugins.Items {
+		if p := &plugins.Items[i]; p.Spec.MattermostRef.Name == mm.GetName() {
+			requests = append(requests, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(p)})
+		}
+	}
+	return requests
 }
 
 func (r *MattermostPluginReconciler) ensureJobExists(ctx context.Context, p *mmv2alpha1.MattermostPlugin, job *batchv1.Job) error {
@@ -723,8 +688,8 @@ func (r *MattermostPluginReconciler) reconcileHeadlessService(ctx context.Contex
 	})
 }
 
-func (r *MattermostPluginReconciler) reconcileDeployment(ctx context.Context, p *mmv2alpha1.MattermostPlugin, tlsSecretName, dbSecretName string) (*appsv1.Deployment, error) {
-	desired := pluginres.BuildDeploymentWithImages(p, tlsSecretName, dbSecretName, r.DefaultLoaderImage, r.DefaultRunnerImage)
+func (r *MattermostPluginReconciler) reconcileDeployment(ctx context.Context, p *mmv2alpha1.MattermostPlugin, tlsSecretName string, db *pluginres.DatabaseSecret) (*appsv1.Deployment, error) {
+	desired := pluginres.BuildDeploymentWithImages(p, tlsSecretName, db, r.DefaultLoaderImage, r.DefaultRunnerImage)
 	existing := &appsv1.Deployment{}
 	err := r.Get(ctx, types.NamespacedName{Name: desired.Name, Namespace: desired.Namespace}, existing)
 	if k8sErrors.IsNotFound(err) {

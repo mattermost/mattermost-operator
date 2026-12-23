@@ -40,7 +40,6 @@ type corePluginEntry struct {
 	BridgeSchemaVersion      string                      `yaml:"bridge_schema_version,omitempty"`
 	StaticFilters            map[string]coreStaticFilter `yaml:"static_filters,omitempty"`
 	ConsentApproved          bool                        `yaml:"consent_approved,omitempty"`
-	LegacySharedDBOptIn      bool                        `yaml:"legacy_shared_db_opt_in,omitempty"`
 	Privileged               bool                        `yaml:"privileged,omitempty"`
 	PrivilegedApproved       bool                        `yaml:"privileged_approved,omitempty"`
 	ManagedBy                string                      `yaml:"managed_by,omitempty"`
@@ -93,7 +92,6 @@ func TestCoreAndSDKContractConstants(t *testing.T) {
 	assert.Equal(t, pluginv2contract.EnvDBDSNFile, EnvPluginDBDSNFile)
 	assert.Equal(t, pluginv2contract.EnvDBAccess, EnvPluginDBAccess)
 	assert.Equal(t, pluginv2contract.EnvDBIsolation, EnvPluginDBIsolation)
-	assert.Equal(t, "MM_PLUGIN_LEGACY_SHARED_DB_OPT_IN", EnvPluginLegacySharedDBOptIn)
 	assert.Equal(t, "MM_PLUGIN_BUNDLE_DIR", EnvPluginBundleDir)
 
 	// loader/loader.go environment variable names.
@@ -169,14 +167,13 @@ func TestRegistryYAMLMatchesCorePluginEntry(t *testing.T) {
 			Labels:    map[string]string{mmv2alpha1.LabelManagedBy: mmv2alpha1.ManagedByGitOps},
 		},
 		Spec: mmv2alpha1.MattermostPluginSpec{
-			PluginID:                 "com.mattermost.e2ev1",
-			MattermostRef:            corev1.LocalObjectReference{Name: mm.Name},
-			Placement:                mmv2alpha1.PluginPlacementRemote,
-			Runtime:                  mmv2alpha1.PluginRuntimeRunner,
-			BridgeSchemaVersion:      "1",
-			PrivilegedApproved:       true,
-			Database:                 mmv2alpha1.PluginDatabaseSpec{LegacySharedOptIn: true},
-			AcknowledgedCapabilities: []string{CapabilityLegacySharedDB},
+			PluginID:            "com.mattermost.e2ev1",
+			MattermostRef:       corev1.LocalObjectReference{Name: mm.Name},
+			Placement:           mmv2alpha1.PluginPlacementRemote,
+			Runtime:             mmv2alpha1.PluginRuntimeRunner,
+			BridgeSchemaVersion: "1",
+			PrivilegedApproved:  true,
+			Database:            mmv2alpha1.PluginDatabaseSpec{Access: mmv2alpha1.PluginDatabaseAccessAllTables},
 			StaticFilters: map[string]mmv2alpha1.PluginStaticFilter{
 				"MessageWillBePosted": {
 					ChannelTypes:    []string{"O", "P"},
@@ -227,7 +224,6 @@ func TestRegistryYAMLMatchesCorePluginEntry(t *testing.T) {
 	assert.Equal(t, []string{gotV1.ServiceName}, gotV1.Endpoints)
 	assert.Equal(t, "1", gotV1.BridgeSchemaVersion)
 	assert.True(t, gotV1.ConsentApproved)
-	assert.True(t, gotV1.LegacySharedDBOptIn)
 	assert.True(t, gotV1.Privileged)
 	assert.Equal(t, "gitops", gotV1.ManagedBy)
 	assert.Equal(t, "all_tables", gotV1.DatabaseAccess)
@@ -258,13 +254,13 @@ func TestDeploymentEnvMatchesSDKAndRunnerContract(t *testing.T) {
 	p.Spec.Version = "1.4.0"
 	p.Spec.PermissionsSHA256 = permSHA
 	p.Spec.Runtime = mmv2alpha1.PluginRuntimeNative
-	p.Spec.Database.Access = mmv2alpha1.PluginDatabaseAccessOwnTables
+	p.Spec.Database.Access = mmv2alpha1.PluginDatabaseAccessAllTables
 	p.Spec.Env = []corev1.EnvVar{
 		{Name: EnvPermissionsSHA256, Value: "spoofed"},
 		{Name: EnvPluginVersion, Value: "9.9.9"},
 	}
 
-	dep := BuildDeployment(p, mmv2alpha1.TLSSecretName(p.Spec.PluginID), mmv2alpha1.DBSecretName(p.Spec.PluginID))
+	dep := BuildDeployment(p, mmv2alpha1.TLSSecretName(p.Spec.PluginID), &DatabaseSecret{Name: "mm-db", Key: "uri"})
 	envMap := map[string]string{}
 	for _, e := range dep.Spec.Template.Spec.Containers[0].Env {
 		envMap[e.Name] = e.Value
@@ -278,7 +274,7 @@ func TestDeploymentEnvMatchesSDKAndRunnerContract(t *testing.T) {
 	assert.Equal(t, ":9090", envMap["MM_PLUGIN_PROBE_ADDR"])
 	assert.Equal(t, "https://mm-core-gateway.mattermost.svc:8444", envMap["MM_CORE_GATEWAY_URL"])
 	assert.Equal(t, "mm-core-gateway.mattermost.svc", envMap["MM_CORE_GATEWAY_SAN"])
-	assert.Equal(t, "own_tables", envMap["MM_PLUGIN_DB_ACCESS"])
+	assert.Equal(t, "all_tables", envMap["MM_PLUGIN_DB_ACCESS"])
 
 	// Legacy drifted names must never reappear.
 	assert.NotContains(t, envMap, "MM_PLUGIN_METRICS_ADDR")

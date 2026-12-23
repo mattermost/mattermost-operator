@@ -76,17 +76,6 @@ func TestValidateConsent(t *testing.T) {
 	assert.Empty(t, ValidateConsent(p))
 }
 
-func TestValidateDatabaseAccess(t *testing.T) {
-	p := samplePlugin("github")
-	assert.NoError(t, ValidateDatabaseAccess(p))
-	p.Spec.Database.Access = mmv2alpha1.PluginDatabaseAccessAllTables
-	assert.NoError(t, ValidateDatabaseAccess(p))
-	p.Spec.Database.Access = mmv2alpha1.PluginDatabaseAccessOwnTables
-	assert.ErrorContains(t, ValidateDatabaseAccess(p), "requires runtime native")
-	p.Spec.Runtime = mmv2alpha1.PluginRuntimeNative
-	assert.NoError(t, ValidateDatabaseAccess(p))
-}
-
 func TestPrivilegedReason(t *testing.T) {
 	const native, runner = mmv2alpha1.PluginRuntimeNative, mmv2alpha1.PluginRuntimeRunner
 	for name, tc := range map[string]struct {

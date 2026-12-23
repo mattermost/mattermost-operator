@@ -10,6 +10,10 @@ import (
 const (
 	MySQLDatabase      string = "mysql"
 	PostgreSQLDatabase string = "postgres"
+
+	// DefaultConnectionStringKey is the key of the connection string in an external database Secret,
+	// unless ExternalDatabase.ConnectionStringKey names another one.
+	DefaultConnectionStringKey = "DB_CONNECTION_STRING"
 )
 
 // Info contains information on a database connection.

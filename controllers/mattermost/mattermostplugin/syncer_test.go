@@ -433,7 +433,9 @@ func TestIsImageRegistryAllowed(t *testing.T) {
 func TestAllTablesApprovalEnforcement(t *testing.T) {
 	scheme := newTestScheme(t)
 	mm, caSecret, caBundle := setupSyncerTestFixtures(t)
-	k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&mmv2alpha1.MattermostPlugin{}).WithObjects(mm, caSecret).Build()
+	mm.Spec.Database.External = &mmv1beta.ExternalDatabase{Secret: "mm-db"}
+	_, dbSecret := newExternalDatabase(mm.Namespace, "postgres://mm@db/mm")
+	k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&mmv2alpha1.MattermostPlugin{}).WithObjects(mm, caSecret, dbSecret).Build()
 
 	sha := strings.Repeat("a", 64)
 	var approved atomic.Bool

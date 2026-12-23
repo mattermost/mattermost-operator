@@ -95,16 +95,15 @@ func BuildNetworkPolicy(p *mmv2alpha1.MattermostPlugin) *networkingv1.NetworkPol
 		},
 	}
 
-	// Plugins without database access get no database egress.
-	if p.RequiresDatabase() && egressCfg != nil && len(egressCfg.DatabaseCIDRs) > 0 {
-		if peers := ipBlockPeers(egressCfg.DatabaseCIDRs, egressCfg.CoreValkeyCIDRs); len(peers) > 0 {
-			egressRules = append(egressRules, networkingv1.NetworkPolicyEgressRule{
-				To: peers,
-				Ports: []networkingv1.NetworkPolicyPort{
-					{Protocol: &tcp, Port: &dbPort},
-				},
-			})
+	if p.RequiresDatabase() {
+		rule := networkingv1.NetworkPolicyEgressRule{
+			Ports: []networkingv1.NetworkPolicyPort{{Protocol: &tcp, Port: &dbPort}},
 		}
+		// A NetworkPolicy can't name a host, so without CIDRs only the port limits this route.
+		if egressCfg != nil {
+			rule.To = ipBlockPeers(egressCfg.DatabaseCIDRs, egressCfg.CoreValkeyCIDRs)
+		}
+		egressRules = append(egressRules, rule)
 	}
 
 	// External egress is limited to HTTP(S) and never reaches Core's Postgres or Valkey.

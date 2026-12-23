@@ -275,48 +275,15 @@ func TestLeafRenewalAndDualRootCARollover(t *testing.T) {
 	assert.True(t, pluginCR.Status.TLS.DualRootActive)
 }
 
-func TestMode4ProvisionerJobReconcile(t *testing.T) {
-	now := time.Now().UTC().Truncate(time.Second)
-	mm := &mmv1beta.Mattermost{
-		ObjectMeta: metav1.ObjectMeta{Name: "mm-prod", Namespace: "mattermost"},
-	}
-	pluginCR := &mmv2alpha1.MattermostPlugin{
-		ObjectMeta: metav1.ObjectMeta{Name: "weave", Namespace: "mattermost"},
-		Spec: mmv2alpha1.MattermostPluginSpec{
-			PluginID:          "com.mattermost.weave",
-			MattermostRef:     corev1.LocalObjectReference{Name: "mm-prod"},
-			Runtime:           mmv2alpha1.PluginRuntimeNative,
-			Image:             "mattermost/plugin-weave@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-			PermissionsSHA256: "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
-			Replicas:          int32Ptr(1),
-			Database: mmv2alpha1.PluginDatabaseSpec{
-				Access:       mmv2alpha1.PluginDatabaseAccessOwnTables,
-				MaxOpenConns: 20,
-				Provisioner: &mmv2alpha1.PluginProvisionerSpec{
-					Image:            "mattermost/plugin-db-provisioner:v2.0.0",
-					CoreDBSecretName: "mm-prod-db",
-				},
-			},
-		},
-	}
-
-	r, c := newFakeReconciler(t, func() time.Time { return now }, mm, pluginCR)
-	req := ctrl.Request{NamespacedName: types.NamespacedName{Name: "weave", Namespace: "mattermost"}}
-	ctx := context.Background()
-
-	_, err := r.Reconcile(ctx, req)
-	require.NoError(t, err)
-
-	jobName := mmv2alpha1.ResourceName("com.mattermost.weave") + "-provision-g1"
-	job := &batchv1.Job{}
-	require.NoError(t, c.Get(ctx, types.NamespacedName{Name: jobName, Namespace: "mattermost"}, job))
-	assert.Equal(t, "mattermost/plugin-db-provisioner:v2.0.0", job.Spec.Template.Spec.Containers[0].Image)
-}
-
 func TestGitOpsApprovalGateAndDigestPin(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	mm := &mmv1beta.Mattermost{
 		ObjectMeta: metav1.ObjectMeta{Name: "mm-prod", Namespace: "mattermost"},
+		Spec:       mmv1beta.MattermostSpec{Database: mmv1beta.Database{External: &mmv1beta.ExternalDatabase{Secret: "mm-db"}}},
+	}
+	dbSecret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "mm-db", Namespace: "mattermost"},
+		Data:       map[string][]byte{"DB_CONNECTION_STRING": []byte("postgres://mm@db/mm")},
 	}
 	validDigest := "mattermost/plugin-boards@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	validHash := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -335,7 +302,7 @@ func TestGitOpsApprovalGateAndDigestPin(t *testing.T) {
 		},
 	}
 
-	r, c := newFakeReconciler(t, func() time.Time { return now }, mm, pluginCR)
+	r, c := newFakeReconciler(t, func() time.Time { return now }, mm, dbSecret, pluginCR)
 	req := ctrl.Request{NamespacedName: types.NamespacedName{Name: "boards", Namespace: "mattermost"}}
 	ctx := context.Background()
 
@@ -362,7 +329,7 @@ func TestGitOpsApprovalGateAndDigestPin(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, c.Get(ctx, req.NamespacedName, pluginCR))
 	require.NotNil(t, pluginCR.Status.Database)
-	assert.Equal(t, "shared", pluginCR.Status.Database.IsolationLevel)
+	assert.Equal(t, "mm-db", pluginCR.Status.Database.SecretName)
 	require.NoError(t, c.Get(ctx, types.NamespacedName{Name: mmv2alpha1.ResourceName(pluginCR.Spec.PluginID), Namespace: "mattermost"}, &appsv1.Deployment{}))
 }
 
@@ -372,14 +339,6 @@ func completeJob(t *testing.T, c client.Client, name string) {
 	require.NoError(t, c.Get(context.Background(), types.NamespacedName{Name: name, Namespace: "mattermost"}, job))
 	job.Status.Succeeded = 1
 	require.NoError(t, c.Status().Update(context.Background(), job))
-}
-
-func provisionerEnv(job *batchv1.Job) map[string]string {
-	env := map[string]string{}
-	for _, e := range job.Spec.Template.Spec.Containers[0].Env {
-		env[e.Name] = e.Value
-	}
-	return env
 }
 
 func TestPrivilegedTierBlocksUnapprovedRunner(t *testing.T) {
@@ -407,154 +366,9 @@ func TestPrivilegedTierBlocksUnapprovedRunner(t *testing.T) {
 	assert.True(t, k8sErrors.IsNotFound(c.Get(ctx, depKey, &appsv1.Deployment{})))
 
 	pluginCR.Spec.PrivilegedApproved = true
-	pluginCR.Spec.Database.Access = mmv2alpha1.PluginDatabaseAccessOwnTables
-	require.NoError(t, c.Update(ctx, pluginCR))
-	reconcile()
-	assert.Equal(t, mmv2alpha1.PluginStateFailed, pluginCR.Status.State, "a v1 plugin cannot use own_tables")
-	assert.True(t, k8sErrors.IsNotFound(c.Get(ctx, depKey, &appsv1.Deployment{})))
-
-	pluginCR.Spec.Database.Access = ""
 	require.NoError(t, c.Update(ctx, pluginCR))
 	reconcile()
 	assert.NoError(t, c.Get(ctx, depKey, &appsv1.Deployment{}))
-}
-
-func TestDatabaseAccessChangeProvisionsAgain(t *testing.T) {
-	mm := &mmv1beta.Mattermost{ObjectMeta: metav1.ObjectMeta{Name: "mm-prod", Namespace: "mattermost"}}
-	pluginCR := &mmv2alpha1.MattermostPlugin{
-		ObjectMeta: metav1.ObjectMeta{Name: "weave", Namespace: "mattermost"},
-		Spec: mmv2alpha1.MattermostPluginSpec{
-			PluginID:           "com.mattermost.weave",
-			MattermostRef:      corev1.LocalObjectReference{Name: "mm-prod"},
-			Runtime:            mmv2alpha1.PluginRuntimeNative,
-			Image:              "mattermost/plugin-weave@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-			PermissionsSHA256:  "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
-			PrivilegedApproved: true,
-			Database: mmv2alpha1.PluginDatabaseSpec{
-				Access: mmv2alpha1.PluginDatabaseAccessOwnTables,
-				Provisioner: &mmv2alpha1.PluginProvisionerSpec{
-					Image:            "mattermost/plugin-db-provisioner:v2.0.0",
-					CoreDBSecretName: "mm-prod-db",
-				},
-			},
-		},
-	}
-	r, c := newFakeReconciler(t, time.Now, mm, pluginCR)
-	ctx := context.Background()
-	key := types.NamespacedName{Name: "weave", Namespace: "mattermost"}
-	jobKey := types.NamespacedName{Name: mmv2alpha1.ResourceName("com.mattermost.weave") + "-provision-g1", Namespace: "mattermost"}
-	reconcile := func() {
-		_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: key})
-		require.NoError(t, err)
-		require.NoError(t, c.Get(ctx, key, pluginCR))
-	}
-
-	reconcile()
-	assert.Empty(t, pluginCR.Status.Database.ProvisionedFor)
-	completeJob(t, c, jobKey.Name)
-	reconcile()
-	assert.Equal(t, "native/own_tables", pluginCR.Status.Database.ProvisionedFor)
-
-	// Kubernetes removes a finished Job after its TTL. That must not set a new password.
-	require.NoError(t, c.Delete(ctx, &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: jobKey.Name, Namespace: jobKey.Namespace}}))
-	reconcile()
-	assert.True(t, k8sErrors.IsNotFound(c.Get(ctx, jobKey, &batchv1.Job{})))
-
-	pluginCR.Status.Database.ActiveSlot = "b"
-	require.NoError(t, c.Status().Update(ctx, pluginCR))
-	for _, access := range []mmv2alpha1.PluginDatabaseAccess{
-		mmv2alpha1.PluginDatabaseAccessAllTables,
-		mmv2alpha1.PluginDatabaseAccessOwnTables, // the Job for all_tables still exists
-	} {
-		pluginCR.Spec.Database.Access = access
-		require.NoError(t, c.Update(ctx, pluginCR))
-		reconcile()
-		reconcile()
-		assert.Empty(t, pluginCR.Status.Database.ProvisionedFor)
-
-		job := &batchv1.Job{}
-		require.NoError(t, c.Get(ctx, jobKey, job))
-		assert.Equal(t, string(access), provisionerEnv(job)["MM_PROVISION_DB_ACCESS"])
-		assert.Equal(t, "b", provisionerEnv(job)["MM_PROVISION_SLOT"])
-		completeJob(t, c, jobKey.Name)
-		reconcile()
-		assert.Equal(t, "native/"+string(access), pluginCR.Status.Database.ProvisionedFor)
-	}
-}
-
-func TestPairedRoleRotationControllerLifecycle(t *testing.T) {
-	now := time.Now().UTC().Truncate(time.Second)
-	mm := &mmv1beta.Mattermost{
-		ObjectMeta: metav1.ObjectMeta{Name: "mm-prod", Namespace: "mattermost"},
-	}
-	pluginCR := &mmv2alpha1.MattermostPlugin{
-		ObjectMeta: metav1.ObjectMeta{Name: "weave-rot", Namespace: "mattermost", Generation: 1},
-		Spec: mmv2alpha1.MattermostPluginSpec{
-			PluginID:          "com.mattermost.weave",
-			MattermostRef:     corev1.LocalObjectReference{Name: "mm-prod"},
-			Runtime:           mmv2alpha1.PluginRuntimeNative,
-			Image:             "mattermost/plugin-weave@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-			PermissionsSHA256: "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
-			Replicas:          int32Ptr(1),
-			Database: mmv2alpha1.PluginDatabaseSpec{
-				Access:       mmv2alpha1.PluginDatabaseAccessOwnTables,
-				MaxOpenConns: 24,
-				Provisioner: &mmv2alpha1.PluginProvisionerSpec{
-					Image:            "mattermost/plugin-db-provisioner:v2.0.0",
-					CoreDBSecretName: "mm-prod-db",
-				},
-			},
-		},
-	}
-
-	r, c := newFakeReconciler(t, func() time.Time { return now }, mm, pluginCR)
-	req := ctrl.Request{NamespacedName: types.NamespacedName{Name: "weave-rot", Namespace: "mattermost"}}
-	ctx := context.Background()
-
-	_, err := r.Reconcile(ctx, req)
-	require.NoError(t, err)
-
-	completeJob(t, c, mmv2alpha1.ResourceName("com.mattermost.weave")+"-provision-g1")
-
-	depKey := types.NamespacedName{Name: mmv2alpha1.ResourceName("com.mattermost.weave"), Namespace: "mattermost"}
-	dep := &appsv1.Deployment{}
-	require.NoError(t, c.Get(ctx, depKey, dep))
-	dep.Status.Replicas = 1
-	dep.Status.ReadyReplicas = 1
-	dep.Status.UpdatedReplicas = 1
-	require.NoError(t, c.Status().Update(ctx, dep))
-	_, err = r.Reconcile(ctx, req)
-	require.NoError(t, err)
-
-	require.NoError(t, c.Get(ctx, req.NamespacedName, pluginCR))
-	pluginCR.Spec.Database.RotationGeneration = 2
-	require.NoError(t, c.Update(ctx, pluginCR))
-	_, err = r.Reconcile(ctx, req)
-	require.NoError(t, err)
-
-	require.NoError(t, c.Get(ctx, req.NamespacedName, pluginCR))
-	assert.Equal(t, mmv2alpha1.RotationStateOverlapping, pluginCR.Status.Database.RotationState)
-	assert.Equal(t, "b", pluginCR.Status.Database.InactiveSlot)
-	rotateJobName := pluginCR.Status.Database.ProvisionerJobName
-	assert.Contains(t, rotateJobName, "-rotate-b-g2")
-
-	completeJob(t, c, rotateJobName)
-
-	_, err = r.Reconcile(ctx, req)
-	require.NoError(t, err)
-	require.NoError(t, c.Get(ctx, req.NamespacedName, pluginCR))
-	assert.Equal(t, mmv2alpha1.RotationStateConverged, pluginCR.Status.Database.RotationState)
-	disableJobName := pluginCR.Status.Database.DisableJobName
-	assert.Contains(t, disableJobName, "-disable-a-g2")
-
-	completeJob(t, c, disableJobName)
-
-	_, err = r.Reconcile(ctx, req)
-	require.NoError(t, err)
-	require.NoError(t, c.Get(ctx, req.NamespacedName, pluginCR))
-	assert.Equal(t, mmv2alpha1.RotationStateIdle, pluginCR.Status.Database.RotationState)
-	assert.Equal(t, "b", pluginCR.Status.Database.ActiveSlot)
-	assert.Equal(t, int64(2), pluginCR.Status.Database.DSNGeneration)
 }
 
 func TestLiveCutoverAndRollbackUpdatesRegistryAtomically(t *testing.T) {

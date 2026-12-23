@@ -49,7 +49,6 @@ type RegistryEntry struct {
 	BridgeSchemaVersion string                          `json:"bridge_schema_version,omitempty"`
 	StaticFilters       map[string]RegistryStaticFilter `json:"static_filters,omitempty"`
 	ConsentApproved     bool                            `json:"consent_approved,omitempty"`
-	LegacySharedDBOptIn bool                            `json:"legacy_shared_db_opt_in,omitempty"`
 	// Privileged means all_tables only, not the whole Privileged risk tier: Core derives the
 	// isolation level, and with it the permissions hash, from this field.
 	Privileged                         bool     `json:"privileged,omitempty"`
@@ -123,11 +122,10 @@ func BuildRegistryConfigMap(mm *mmv1beta.Mattermost, plugins []mmv2alpha1.Matter
 			BridgeSchemaVersion:                p.Spec.BridgeSchemaVersion,
 			StaticFilters:                      staticFilters,
 			ConsentApproved:                    HasRecordedApproval(p),
-			LegacySharedDBOptIn:                p.Spec.Database.LegacySharedOptIn && runtime == mmv2alpha1.PluginRuntimeRunner,
-			Privileged:                         p.DatabaseAccess() == mmv2alpha1.PluginDatabaseAccessAllTables,
+			Privileged:                         p.RequiresDatabase(),
 			PrivilegedApproved:                 p.Spec.PrivilegedApproved,
 			ManagedBy:                          managedBy,
-			DatabaseAccess:                     string(p.DatabaseAccess()),
+			DatabaseAccess:                     string(p.Spec.Database.Access),
 			PermissionsSHA256:                  p.Spec.PermissionsSHA256,
 			Scopes:                             parseAPIScopes(p),
 			Hooks:                              sortedUnique(p.Spec.Hooks),

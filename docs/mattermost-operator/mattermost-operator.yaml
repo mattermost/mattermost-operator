@@ -1828,12 +1828,6 @@ spec:
           spec:
             description: MattermostPluginSpec defines the desired state of a MattermostPlugin.
             properties:
-              acknowledgedCapabilities:
-                description: AcknowledgedCapabilities lists explicitly acknowledged
-                  Elevated/Privileged capabilities.
-                items:
-                  type: string
-                type: array
               allowUnpinnedImage:
                 description: 'AllowUnpinnedImage opts out of Mode 4 @sha256: digest
                   pinning for local/dev testing only.'
@@ -2286,7 +2280,7 @@ spec:
                     type: boolean
                   maxReplicas:
                     description: MaxReplicas is the upper scaling bound (also used
-                      for MM_PLUGIN_POOL_DIVISOR and DB budget preflight).
+                      for MM_PLUGIN_POOL_DIVISOR).
                     format: int32
                     minimum: 1
                     type: integer
@@ -2359,114 +2353,19 @@ spec:
                     type: boolean
                 type: object
               database:
-                description: Database configures database access, opt-out secrets,
-                  and provisioning.
+                description: Database configures the plugin's database access.
                 properties:
                   access:
                     description: |-
-                      Access selects direct database access: "own_tables" (runtime native only), "all_tables"
-                      (everything Core's database role can do), or empty for no database credentials.
-                      The provisioner can grant all_tables only if Core connects to PostgreSQL with a role that
-                      is neither a superuser nor the master user of a managed database such as Amazon RDS.
+                      Access selects direct database access. Empty means none. With "all_tables" the plugin
+                      connects to PostgreSQL as Mattermost does, with the installation's own database Secret, so
+                      approve it only for a plugin that you trust. "own_tables" is not supported yet: a plugin
+                      that asks for it does not run.
                     enum:
                     - ""
                     - own_tables
                     - all_tables
                     type: string
-                  credentialHelper:
-                    description: CredentialHelper configures an optional IAM/Entra
-                      sidecar writing primary.dsn to an in-memory volume.
-                    properties:
-                      image:
-                        description: Image is the standalone credential-helper container
-                          image.
-                        minLength: 1
-                        type: string
-                      provider:
-                        description: Provider selects the cloud token provider ("aws-iam",
-                          "gcp-iam", or "azure-entra").
-                        enum:
-                        - aws-iam
-                        - gcp-iam
-                        - azure-entra
-                        type: string
-                      refreshIntervalSeconds:
-                        description: RefreshIntervalSeconds overrides the token refresh
-                          cadence (default 600s for 15m RDS tokens).
-                        format: int32
-                        type: integer
-                    required:
-                    - image
-                    - provider
-                    type: object
-                  existingSecret:
-                    description: ExistingSecret references a DBA/Vault/CNPG pre-provisioned
-                      Secret containing primary.dsn.
-                    type: string
-                  externalDsnSecret:
-                    description: ExternalDsnSecret references an external Postgres
-                      DSN Secret (legal only for pure own_tables).
-                    type: string
-                  legacySharedOptIn:
-                    description: |-
-                      LegacySharedOptIn explicitly opts a Mode 2 plugin-runner into Core's shared DB, like access all_tables.
-                      Disabled by default (Mode 2 pilots receive zero DB credentials).
-                    type: boolean
-                  maxConnCeiling:
-                    description: MaxConnCeiling optionally overrides the default connection
-                      ceiling (32; DEC-9).
-                    format: int32
-                    type: integer
-                  maxOpenConns:
-                    description: |-
-                      MaxOpenConns is the aggregate connection budget across all replicas.
-                      Budgets exceeding MaxConnCeiling (default 32; DEC-9) are rejected explicitly, never clamped.
-                    format: int32
-                    type: integer
-                  poolerMode:
-                    default: direct
-                    description: PoolerMode selects SDK pooler-safe mode ("direct"
-                      or "transaction").
-                    enum:
-                    - direct
-                    - transaction
-                    type: string
-                  provisioner:
-                    description: Provisioner configures the Operator-managed Provisioner
-                      Job for Mode 4 dynamic DB provisioning.
-                    properties:
-                      coreDBSecretName:
-                        description: CoreDBSecretName references the installation's
-                          scoped DB Secret used to call mm_provision.
-                        type: string
-                      image:
-                        description: Image is the container image used for the short-lived
-                          DB provisioner Job.
-                        type: string
-                      serviceAccountName:
-                        description: ServiceAccountName optionally overrides the Provisioner
-                          Job ServiceAccount.
-                        type: string
-                    type: object
-                  replicaDsnEnabled:
-                    description: ReplicaDsnEnabled exposes MM_PLUGIN_DB_REPLICA_DSN_FILE=/var/run/secrets/mattermost/db/replica.dsn.
-                    type: boolean
-                  rotationAbort:
-                    description: RotationAbort aborts an in-progress overlapping rotation
-                      back to idle and disables the inactive slot.
-                    type: boolean
-                  rotationEmergency:
-                    description: RotationEmergency bypasses the convergence grace
-                      wait during an emergency credential revocation.
-                    type: boolean
-                  rotationGeneration:
-                    description: RotationGeneration triggers a paired-role credential
-                      rotation when incremented above status.database.dsnGeneration.
-                    format: int64
-                    type: integer
-                  sessionDsnEnabled:
-                    description: SessionDsnEnabled exposes MM_PLUGIN_DB_SESSION_DSN_FILE=/var/run/secrets/mattermost/db/session.dsn.
-                    type: boolean
                 type: object
               env:
                 description: Env appends additional non-reserved environment variables
@@ -3113,15 +3012,16 @@ spec:
                           type: string
                         type: array
                       databaseCIDRs:
-                        description: DatabaseCIDRs lists the plugin's own DB endpoint
-                          CIDRs (permitted only when the plugin has database access).
+                        description: |-
+                          DatabaseCIDRs limits the database route of a plugin with database access to these CIDRs. If it
+                          is empty, the plugin can reach DatabasePort on any address. Without database access it has no effect.
                         items:
                           type: string
                         type: array
                       databasePort:
                         default: 5432
-                        description: DatabasePort overrides the plugin DB port (defaults
-                          to 5432).
+                        description: DatabasePort is the port of the database or connection
+                          pooler in Mattermost's DSN (defaults to 5432).
                         format: int32
                         type: integer
                       fqdnEngine:
@@ -3453,54 +3353,12 @@ spec:
                     type: boolean
                 type: object
               database:
-                description: Database reports DB provisioning and rotation status.
+                description: Database reports the plugin's database access. It is
+                  empty for a plugin without one.
                 properties:
-                  activeSlot:
-                    description: ActiveSlot is the currently active paired login slot
-                      ("a" or "b").
-                    type: string
-                  disableJobName:
-                    description: DisableJobName is the most recent disable-old-slot
-                      Provisioner Job created during rotation cleanup.
-                    type: string
-                  dsnGeneration:
-                    description: DSNGeneration is incremented on each completed credential
-                      rotation.
-                    format: int64
-                    type: integer
-                  inactiveSlot:
-                    description: InactiveSlot is the target slot being prepared during
-                      an overlapping rotation.
-                    type: string
-                  isolationLevel:
-                    description: IsolationLevel records the expected/measured DB isolation
-                      level ("isolated", "shared", "external-unverified").
-                    type: string
-                  provisionedFor:
-                    description: |-
-                      ProvisionedFor is the runtime and database access that the plugin's roles were last
-                      provisioned for, such as "native/own_tables". Empty while provisioning is pending.
-                    type: string
-                  provisionerJobName:
-                    description: ProvisionerJobName is the most recent Provisioner
-                      Job created for this plugin.
-                    type: string
-                  rotationStartedAt:
-                    description: RotationStartedAt records when the current overlapping
-                      rotation began (20m grace window).
-                    format: date-time
-                    type: string
-                  rotationState:
-                    description: RotationState is the paired-role rotation state machine
-                      ("idle", "overlapping", "converged").
-                    enum:
-                    - idle
-                    - overlapping
-                    - converged
-                    type: string
                   secretName:
-                    description: SecretName is the active DB Secret mounted by the
-                      plugin pod (empty without database access).
+                    description: SecretName is the installation's database Secret
+                      that the plugin pod mounts.
                     type: string
                 type: object
               dnsSlug:
@@ -3520,10 +3378,6 @@ spec:
               onInstallJobName:
                 description: OnInstallJobName records the most recent cluster-once
                   OnInstall Job name.
-                type: string
-              pgSlug:
-                description: PGSlug is the deterministic <= 20-byte PostgreSQL slug
-                  derived from pluginID.
                 type: string
               readyReplicas:
                 description: ReadyReplicas is the number of ready plugin pods.

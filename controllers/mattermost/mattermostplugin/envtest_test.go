@@ -239,11 +239,16 @@ func TestMattermostPluginEnvtestE2E(t *testing.T) {
 			},
 		},
 		Spec: mmv1beta.MattermostSpec{
-			Image:   "mattermost/mattermost-enterprise-edition",
-			Version: "10.0.0",
+			Image:    "mattermost/mattermost-enterprise-edition",
+			Version:  "10.0.0",
+			Database: mmv1beta.Database{External: &mmv1beta.ExternalDatabase{Secret: "mm-e2e-db"}},
 		},
 	}
 	require.NoError(t, k8sClient.Create(ctx, mm))
+	require.NoError(t, k8sClient.Create(ctx, &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "mm-e2e-db", Namespace: ns.Name},
+		StringData: map[string]string{"DB_CONNECTION_STRING": "postgres://mm@db/mm"},
+	}))
 
 	githubCR := &mmv2alpha1.MattermostPlugin{
 		ObjectMeta: metav1.ObjectMeta{
@@ -375,14 +380,6 @@ func TestMattermostPluginEnvtestE2E(t *testing.T) {
 				Enabled:  true,
 				Revision: "v2.0.0",
 			},
-			Database: mmv2alpha1.PluginDatabaseSpec{
-				Access:       mmv2alpha1.PluginDatabaseAccessOwnTables,
-				MaxOpenConns: 24,
-				Provisioner: &mmv2alpha1.PluginProvisionerSpec{
-					Image:            "mattermost/plugin-db-provisioner:v2.0.0",
-					CoreDBSecretName: "mm-e2e-db",
-				},
-			},
 			NetworkPolicy: mmv2alpha1.PluginNetworkPolicySpec{
 				SelfTest: &mmv2alpha1.PluginNetworkPolicySelfTestSpec{
 					Enabled:        true,
@@ -455,7 +452,10 @@ func TestMattermostPluginEnvtestE2E(t *testing.T) {
 		require.NoError(t, k8sClient.Create(ctx, sample), "create %s", f)
 		require.NoError(t, pluginres.ValidateDigestPinned(sample), "digest pin %s", f)
 		require.Empty(t, pluginres.ValidateConsent(sample), "consent %s", f)
-		require.NoError(t, pluginres.ValidateDatabaseBudget(sample), "db budget %s", f)
+		reason, _ := pluginres.MissingApproval(sample)
+		require.Empty(t, reason, "approval %s", f)
+		reason, _ = pluginres.RefusedDatabaseUse(sample, sampleMM)
+		require.Empty(t, reason, "database %s", f)
 		require.NoError(t, pluginres.ValidateClosedGuardReplicas(sample), "closed guard %s", f)
 	}
 

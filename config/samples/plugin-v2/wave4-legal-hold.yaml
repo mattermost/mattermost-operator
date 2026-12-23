@@ -13,12 +13,7 @@ spec:
   privilegedApproved: true
   replicas: 1
   database:
-    # Core must not connect to PostgreSQL as a superuser or as the RDS master user.
+    # The plugin gets the installation's own database Secret and can read and change all of its data.
     access: all_tables
-    poolerMode: direct
-    maxOpenConns: 8
-    provisioner:
-      image: mattermost/plugin-db-provisioner:v2.0.0
-      coreDBSecretName: mm-example-db
   tls:
     mode: operator-ca

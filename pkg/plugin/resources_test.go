@@ -45,7 +45,7 @@ func samplePlugin(id string) *mmv2alpha1.MattermostPlugin {
 
 func TestBuildDeploymentNoDSNByDefault(t *testing.T) {
 	p := samplePlugin("github")
-	dep := BuildDeployment(p, mmv2alpha1.TLSSecretName("github"), "")
+	dep := BuildDeployment(p, mmv2alpha1.TLSSecretName("github"), nil)
 
 	require.Len(t, dep.Spec.Template.Spec.Containers, 1)
 	c := dep.Spec.Template.Spec.Containers[0]
@@ -91,23 +91,39 @@ func TestBuildDeploymentNoDSNByDefault(t *testing.T) {
 func TestBuildDeploymentWithDBAndSecretRefs(t *testing.T) {
 	p := samplePlugin("com.mattermost.weave")
 	p.Spec.Runtime = mmv2alpha1.PluginRuntimeNative
-	p.Spec.Database.Access = mmv2alpha1.PluginDatabaseAccessOwnTables
-	p.Spec.Database.PoolerMode = mmv2alpha1.PluginPoolerModeTransaction
+	p.Spec.Database.Access = mmv2alpha1.PluginDatabaseAccessAllTables
+	p.Spec.Env = []corev1.EnvVar{
+		{Name: EnvPluginDBAccess, Value: "own_tables"},
+		{Name: EnvPluginDBDSNFile, Value: "/tmp/other"},
+		{Name: EnvPluginDBIsolation, Value: "isolated"},
+	}
 	p.Spec.SecretRefs = []corev1.LocalObjectReference{{Name: "weave-encryption-key"}}
 	p.Spec.Proxy = &mmv2alpha1.PluginProxySpec{
 		HTTPSProxy: "http://proxy.corp:8080",
 		NoProxy:    ".svc,.cluster.local",
 	}
 
-	dep := BuildDeployment(p, mmv2alpha1.TLSSecretName(p.Spec.PluginID), mmv2alpha1.DBSecretName(p.Spec.PluginID))
+	dep := BuildDeployment(p, mmv2alpha1.TLSSecretName(p.Spec.PluginID), &DatabaseSecret{Name: "mm-db", Key: "uri", Version: "7"})
 	c := dep.Spec.Template.Spec.Containers[0]
 
 	envMap := map[string]string{}
 	for _, e := range c.Env {
 		envMap[e.Name] = e.Value
 	}
-	assert.Equal(t, PrimaryDSNFile, envMap[EnvPluginDBDSNFile])
-	assert.Equal(t, "transaction", envMap[EnvPluginDBPoolerMode])
+	assert.Equal(t, "/var/run/secrets/mattermost/db/primary.dsn", envMap["MM_PLUGIN_DB_DSN_FILE"])
+	assert.Equal(t, "all_tables", envMap["MM_PLUGIN_DB_ACCESS"])
+	assert.NotContains(t, envMap, "MM_PLUGIN_DB_ISOLATION")
+	assert.Equal(t, "7", dep.Spec.Template.Annotations[AnnotationDatabaseSecretVersion])
+	mode := int32(0400)
+	assert.Contains(t, dep.Spec.Template.Spec.Volumes, corev1.Volume{
+		Name: "db-dsn",
+		VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{
+			SecretName:  "mm-db",
+			Items:       []corev1.KeyToPath{{Key: "uri", Path: "primary.dsn"}},
+			DefaultMode: &mode,
+		}},
+	}, "only the DSN's key may reach the pod")
+	assert.Contains(t, c.VolumeMounts, corev1.VolumeMount{Name: "db-dsn", MountPath: "/var/run/secrets/mattermost/db", ReadOnly: true})
 	assert.Equal(t, MountPathPluginSecrets, envMap[EnvPluginSecretsDir])
 	assert.Equal(t, "http://proxy.corp:8080", envMap["HTTPS_PROXY"])
 	assert.Equal(t, ".svc,.cluster.local", envMap["NO_PROXY"])
@@ -150,19 +166,32 @@ func TestBuildNetworkPolicyModesAndExclusions(t *testing.T) {
 	assert.True(t, foundExceptPG, "Core Postgres CIDR must be in ipBlock.except even when blockPrivateDefault=false")
 	assert.True(t, foundExceptValkey, "Core Valkey CIDR must be in ipBlock.except even when blockPrivateDefault=false")
 
-	// 2. Tier 1 own_tables plugin: allows :5432 to DatabaseCIDRs only, still never :6379.
-	p.Spec.Database.Access = mmv2alpha1.PluginDatabaseAccessOwnTables
-	npDB := BuildNetworkPolicy(p)
-	foundDBPort := false
-	for _, rule := range npDB.Spec.Egress {
-		for _, port := range rule.Ports {
-			assert.NotEqual(t, PortValkey, port.Port.IntVal)
-			if port.Port.IntVal == PortPostgres {
-				foundDBPort = true
+	// 2. all_tables: the database port, on DatabaseCIDRs if there are any, and still never :6379.
+	p.Spec.Database.Access = mmv2alpha1.PluginDatabaseAccessAllTables
+	databaseRules := func() []networkingv1.NetworkPolicyEgressRule {
+		var rules []networkingv1.NetworkPolicyEgressRule
+		for _, rule := range BuildNetworkPolicy(p).Spec.Egress {
+			for _, port := range rule.Ports {
+				assert.NotEqual(t, PortValkey, port.Port.IntVal)
+				if port.Port.IntVal == PortPostgres {
+					rules = append(rules, rule)
+				}
 			}
 		}
+		return rules
 	}
-	assert.True(t, foundDBPort, "own_tables plugin with DatabaseCIDRs should allow :5432 egress")
+	rules := databaseRules()
+	require.Len(t, rules, 1)
+	require.Len(t, rules[0].To, 1)
+	assert.Equal(t, "10.10.1.5/32", rules[0].To[0].IPBlock.CIDR)
+
+	p.Spec.NetworkPolicy.Egress = nil
+	rules = databaseRules()
+	require.Len(t, rules, 1)
+	assert.Empty(t, rules[0].To)
+
+	p.Spec.Database.Access = mmv2alpha1.PluginDatabaseAccessOwnTables
+	assert.Empty(t, databaseRules())
 
 	// 3. ExistingPolicy: Operator skips generating a NetworkPolicy.
 	p.Spec.NetworkPolicy.ExistingPolicy = "corp-plugin-netpol"
@@ -248,65 +277,6 @@ func TestBuildRegistryConfigMapEndpointsAndScopes(t *testing.T) {
 	assert.Equal(t, []string{"commands:write", "kv:own"}, doc.Plugins[2].Scopes)
 }
 
-func TestBuildProvisionerJob(t *testing.T) {
-	p := samplePlugin("com.mattermost.weave")
-	p.Spec.Runtime = mmv2alpha1.PluginRuntimeNative
-	assert.False(t, NeedsProvisionerJob(p))
-	assert.Nil(t, BuildProvisionerJob(p, 1, "a"))
-
-	p.Spec.Database.Access = mmv2alpha1.PluginDatabaseAccessOwnTables
-	p.Spec.Database.Provisioner = &mmv2alpha1.PluginProvisionerSpec{
-		Image:            "mattermost/plugin-db-provisioner:v2.0.0",
-		CoreDBSecretName: "mm-prod-db",
-	}
-	assert.True(t, NeedsProvisionerJob(p))
-	job := BuildProvisionerJob(p, 1, "a")
-	require.NotNil(t, job)
-	assert.Equal(t, mmv2alpha1.ResourceName(p.Spec.PluginID)+"-provision-g1", job.Name)
-
-	// Opt-out via existingSecret disables Provisioner Job.
-	p.Spec.Database.ExistingSecret = "dba-preprovisioned-weave"
-	assert.False(t, NeedsProvisionerJob(p))
-}
-
-func TestBuildDeploymentMultiDSNAndCredentialHelperSidecar(t *testing.T) {
-	p := samplePlugin("com.mattermost.agents")
-	p.Spec.Runtime = mmv2alpha1.PluginRuntimeNative
-	p.Spec.Database.Access = mmv2alpha1.PluginDatabaseAccessOwnTables
-	p.Spec.Database.ReplicaDsnEnabled = true
-	p.Spec.Database.SessionDsnEnabled = true
-	p.Spec.Database.CredentialHelper = &mmv2alpha1.PluginCredentialHelperSpec{
-		Provider: "aws-iam",
-		Image:    "mattermost/plugin-db-cred-helper:v2.0.0",
-	}
-
-	dep := BuildDeployment(p, mmv2alpha1.TLSSecretName(p.Spec.PluginID), "")
-	require.Len(t, dep.Spec.Template.Spec.Containers, 2)
-	mainC := dep.Spec.Template.Spec.Containers[0]
-	sidecar := dep.Spec.Template.Spec.Containers[1]
-
-	envMap := map[string]string{}
-	for _, e := range mainC.Env {
-		envMap[e.Name] = e.Value
-	}
-	assert.Equal(t, PrimaryDSNFile, envMap[EnvPluginDBDSNFile])
-	assert.Equal(t, ReplicaDSNFile, envMap[EnvPluginDBReplicaDSNFile])
-	assert.Equal(t, SessionDSNFile, envMap[EnvPluginDBSessionDSNFile])
-
-	assert.Equal(t, "db-credential-helper", sidecar.Name)
-	assert.Equal(t, "mattermost/plugin-db-cred-helper:v2.0.0", sidecar.Image)
-	assert.False(t, sidecar.VolumeMounts[0].ReadOnly)
-
-	// DB volume uses in-memory emptyDir when credential helper is active.
-	foundMemVol := false
-	for _, v := range dep.Spec.Template.Spec.Volumes {
-		if v.Name == "db-dsn" && v.EmptyDir != nil && v.EmptyDir.Medium == corev1.StorageMediumMemory {
-			foundMemVol = true
-		}
-	}
-	assert.True(t, foundMemVol, "Credential helper must use in-memory emptyDir for DB DSN files")
-}
-
 func TestBuildPluginDeploymentWithBundleLoader(t *testing.T) {
 	bundleSHA := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	bundleURL := "https://mm-core-gateway.mattermost.svc:8444/v2/operator/bundles/com.mattermost.demo"
@@ -320,7 +290,7 @@ func TestBuildPluginDeploymentWithBundleLoader(t *testing.T) {
 	}
 
 	tlsSecret := mmv2alpha1.TLSSecretName(p.Spec.PluginID)
-	dep := BuildDeploymentWithImages(p, tlsSecret, "", "registry.example.com/plugin-v2-loader:v2.1.0", "")
+	dep := BuildDeploymentWithImages(p, tlsSecret, nil, "registry.example.com/plugin-v2-loader:v2.1.0", "")
 
 	podSpec := dep.Spec.Template.Spec
 	require.NotNil(t, podSpec.AutomountServiceAccountToken)
@@ -388,7 +358,7 @@ func TestBuildPluginDeploymentWithBundleLoader(t *testing.T) {
 
 	// The CR's loaderImage wins over the configured default.
 	p.Spec.Bundle.LoaderImage = "custom.registry.io/my-loader:v9"
-	depOverride := BuildDeploymentWithImages(p, tlsSecret, "", "registry.example.com/plugin-v2-loader:v2.1.0", "")
+	depOverride := BuildDeploymentWithImages(p, tlsSecret, nil, "registry.example.com/plugin-v2-loader:v2.1.0", "")
 	assert.Equal(t, "custom.registry.io/my-loader:v9", depOverride.Spec.Template.Spec.InitContainers[0].Image)
 
 	// Native v2 bundle plugin must NOT set MM_PLUGIN_V1_SUPERVISE.
@@ -415,7 +385,7 @@ func TestBuildPluginDeploymentV1RunnerBundle(t *testing.T) {
 	dep := BuildDeploymentWithImages(
 		p,
 		tlsSecret,
-		"",
+		nil,
 		"registry.example.com/plugin-v2-loader:v2.1.0",
 		"registry.example.com/plugin-runner:v10.5.0",
 	)
@@ -470,6 +440,6 @@ func TestBuildPluginDeploymentV1RunnerBundle(t *testing.T) {
 	assert.True(t, foundMainBundleMount, "plugin-runner main container must mount /run/plugin-bundle read-only")
 
 	// DefaultRunnerImage is used when no default is configured.
-	depDefault := BuildDeploymentWithImages(p, tlsSecret, "", "registry.example.com/plugin-v2-loader:v2.1.0", "")
+	depDefault := BuildDeploymentWithImages(p, tlsSecret, nil, "registry.example.com/plugin-v2-loader:v2.1.0", "")
 	assert.Equal(t, mmv2alpha1.DefaultRunnerImage, depDefault.Spec.Template.Spec.Containers[0].Image)
 }

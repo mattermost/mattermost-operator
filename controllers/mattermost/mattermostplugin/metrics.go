@@ -5,7 +5,6 @@ package mattermostplugin
 
 import (
 	"github.com/prometheus/client_golang/prometheus"
-	"k8s.io/apimachinery/pkg/api/meta"
 	ctrlmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
 
 	mmv2alpha1 "github.com/mattermost/mattermost-operator/apis/mattermost/v2alpha1"
@@ -28,14 +27,6 @@ var (
 		[]string{"namespace", "plugin_id"},
 	)
 
-	pluginRotationStalledGauge = prometheus.NewGaugeVec(
-		prometheus.GaugeOpts{
-			Name: "mm_plugin_rotation_stalled",
-			Help: "1 if a paired-role DB rotation has exceeded the 20-minute convergence grace window.",
-		},
-		[]string{"namespace", "plugin_id"},
-	)
-
 	pluginReadyReplicasGauge = prometheus.NewGaugeVec(
 		prometheus.GaugeOpts{
 			Name: "mm_plugin_ready_replicas",
@@ -49,7 +40,6 @@ func init() {
 	ctrlmetrics.Registry.MustRegister(
 		pluginApprovalPendingGauge,
 		pluginSkewRejectedGauge,
-		pluginRotationStalledGauge,
 		pluginReadyReplicasGauge,
 	)
 }
@@ -69,6 +59,5 @@ func recordPluginMetrics(p *mmv2alpha1.MattermostPlugin) {
 	}
 	setFlag(pluginApprovalPendingGauge, p.Status.State == mmv2alpha1.PluginStateApprovalRequired)
 	setFlag(pluginSkewRejectedGauge, p.Status.State == mmv2alpha1.PluginStateSkewRejected)
-	setFlag(pluginRotationStalledGauge, meta.IsStatusConditionTrue(p.Status.Conditions, ConditionRotationStalled))
 	pluginReadyReplicasGauge.With(labels).Set(float64(p.Status.ReadyReplicas))
 }

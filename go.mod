@@ -6,7 +6,6 @@ require (
 	github.com/banzaicloud/k8s-objectmatcher v1.8.0
 	github.com/evanphx/json-patch/v5 v5.9.11
 	github.com/go-logr/logr v1.4.4
-	github.com/lib/pq v1.12.3
 	github.com/mattermost/blubr v0.1.0
 	github.com/mattermost/mattermost/server/public/pluginv2 v0.0.0-20261222200657-c623657c6309
 	github.com/mattn/goveralls v0.0.12

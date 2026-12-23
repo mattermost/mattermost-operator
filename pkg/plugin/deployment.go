@@ -39,13 +39,14 @@ func BuildServiceAccount(p *mmv2alpha1.MattermostPlugin) *corev1.ServiceAccount 
 }
 
 // BuildDeployment builds the plugin Deployment with the default loader and runner images.
-func BuildDeployment(p *mmv2alpha1.MattermostPlugin, tlsSecretName, dbSecretName string) *appsv1.Deployment {
-	return BuildDeploymentWithImages(p, tlsSecretName, dbSecretName, "", "")
+func BuildDeployment(p *mmv2alpha1.MattermostPlugin, tlsSecretName string, db *DatabaseSecret) *appsv1.Deployment {
+	return BuildDeploymentWithImages(p, tlsSecretName, db, "", "")
 }
 
 // BuildDeploymentWithImages builds a Restricted-PodSecurity Deployment. Images set on the
-// CR win over the given defaults, and empty defaults fall back to the built-in images.
-func BuildDeploymentWithImages(p *mmv2alpha1.MattermostPlugin, tlsSecretName, dbSecretName, defaultLoaderImage, defaultRunnerImage string) *appsv1.Deployment {
+// CR win over the given defaults, and empty defaults fall back to the built-in images. db is nil
+// for a plugin without database access.
+func BuildDeploymentWithImages(p *mmv2alpha1.MattermostPlugin, tlsSecretName string, db *DatabaseSecret, defaultLoaderImage, defaultRunnerImage string) *appsv1.Deployment {
 	resName := mmv2alpha1.ResourceName(p.Spec.PluginID)
 	labels := ResourceLabels(p)
 	selector := SelectorLabels(p)
@@ -89,7 +90,7 @@ func BuildDeploymentWithImages(p *mmv2alpha1.MattermostPlugin, tlsSecretName, db
 				},
 			},
 		},
-		emptyDirVolume("tmp", "", "128Mi"),
+		emptyDirVolume("tmp", "128Mi"),
 	}
 
 	mounts := []corev1.VolumeMount{
@@ -104,13 +105,14 @@ func BuildDeploymentWithImages(p *mmv2alpha1.MattermostPlugin, tlsSecretName, db
 		},
 	}
 
+	var podAnnotations map[string]string
 	var initContainers []corev1.Container
 	containerImage := p.Spec.Image
 	isRunner := p.EffectiveRuntime() == mmv2alpha1.PluginRuntimeRunner
 
 	// The runner unpacks API.GetBundlePath() here when there is no loader-provided bundle.
 	if isRunner && p.Spec.Bundle == nil {
-		volumes = append(volumes, emptyDirVolume("bundle", "", "256Mi"))
+		volumes = append(volumes, emptyDirVolume("bundle", "256Mi"))
 		mounts = append(mounts, corev1.VolumeMount{
 			Name:      "bundle",
 			MountPath: MountPathBundle,
@@ -127,7 +129,7 @@ func BuildDeploymentWithImages(p *mmv2alpha1.MattermostPlugin, tlsSecretName, db
 			containerImage = cmp.Or(containerImage, loaderImage)
 		}
 
-		volumes = append(volumes, emptyDirVolume(PluginBundleVolumeName, "", "256Mi"))
+		volumes = append(volumes, emptyDirVolume(PluginBundleVolumeName, "256Mi"))
 		mounts = append(mounts, corev1.VolumeMount{
 			Name:      PluginBundleVolumeName,
 			MountPath: MountPathPluginBundle,
@@ -162,64 +164,11 @@ func BuildDeploymentWithImages(p *mmv2alpha1.MattermostPlugin, tlsSecretName, db
 		})
 	}
 
-	// Plugins that do not require a database must never receive DB credentials.
-	var sidecars []corev1.Container
-	helper := p.Spec.Database.CredentialHelper
-	useHelper := helper != nil && helper.Image != ""
-	if p.RequiresDatabase() && (dbSecretName != "" || useHelper) {
-		poolerMode := cmp.Or(p.Spec.Database.PoolerMode, mmv2alpha1.PluginPoolerModeDirect)
-		env = append(env,
-			corev1.EnvVar{Name: EnvPluginDBDSNFile, Value: PrimaryDSNFile},
-			corev1.EnvVar{Name: EnvPluginDBPoolerMode, Value: string(poolerMode)},
-			corev1.EnvVar{Name: EnvPluginDBAccess, Value: string(p.DatabaseAccess())},
-		)
-		if isRunner && p.Spec.Database.LegacySharedOptIn {
-			env = append(env, corev1.EnvVar{Name: EnvPluginLegacySharedDBOptIn, Value: "true"})
-		}
-		if p.Spec.Database.ReplicaDsnEnabled {
-			env = append(env, corev1.EnvVar{Name: EnvPluginDBReplicaDSNFile, Value: ReplicaDSNFile})
-		}
-		if p.Spec.Database.SessionDsnEnabled {
-			env = append(env, corev1.EnvVar{Name: EnvPluginDBSessionDSNFile, Value: SessionDSNFile})
-		}
-
-		if useHelper {
-			// The sidecar writes the DSN to memory only; the plugin mounts it read-only.
-			volumes = append(volumes, emptyDirVolume("db-dsn", corev1.StorageMediumMemory, "16Mi"))
-			refreshSec := helper.RefreshIntervalSeconds
-			if refreshSec <= 0 {
-				refreshSec = 600
-			}
-			sidecars = append(sidecars, corev1.Container{
-				Name:            "db-credential-helper",
-				Image:           helper.Image,
-				ImagePullPolicy: p.Spec.ImagePullPolicy,
-				Env: []corev1.EnvVar{
-					{Name: "MM_CRED_PROVIDER", Value: helper.Provider},
-					{Name: "MM_CRED_DSN_OUTPUT_FILE", Value: PrimaryDSNFile},
-					{Name: "MM_CRED_REFRESH_SECONDS", Value: strconv.FormatInt(int64(refreshSec), 10)},
-				},
-				VolumeMounts: []corev1.VolumeMount{
-					{Name: "db-dsn", MountPath: MountPathDB},
-				},
-				SecurityContext: restrictedSecurityContext(),
-			})
-		} else {
-			volumes = append(volumes, corev1.Volume{
-				Name: "db-dsn",
-				VolumeSource: corev1.VolumeSource{
-					Secret: &corev1.SecretVolumeSource{
-						SecretName:  dbSecretName,
-						DefaultMode: &mode0400,
-					},
-				},
-			})
-		}
-		mounts = append(mounts, corev1.VolumeMount{
-			Name:      "db-dsn",
-			MountPath: MountPathDB,
-			ReadOnly:  true,
-		})
+	if db != nil {
+		volumes = append(volumes, db.volume())
+		mounts = append(mounts, db.volumeMount())
+		env = append(env, db.env()...)
+		podAnnotations = map[string]string{AnnotationDatabaseSecretVersion: db.Version}
 	}
 
 	projections := make([]corev1.VolumeProjection, 0, len(p.Spec.SecretRefs))
@@ -264,26 +213,22 @@ func BuildDeploymentWithImages(p *mmv2alpha1.MattermostPlugin, tlsSecretName, db
 
 	// User env vars must not override the runtime contract.
 	reserved := map[string]struct{}{
-		EnvPluginMode:                {},
-		EnvPluginID:                  {},
-		EnvPluginVersion:             {},
-		EnvPermissionsSHA256:         {},
-		EnvPluginRuntime:             {},
-		EnvPluginListenAddr:          {},
-		EnvPluginProbeAddr:           {},
-		EnvPluginGatewayURL:          {},
-		EnvCoreGatewaySAN:            {},
-		EnvPluginTLSDir:              {},
-		EnvPluginDBDSNFile:           {},
-		EnvPluginDBReplicaDSNFile:    {},
-		EnvPluginDBSessionDSNFile:    {},
-		EnvPluginDBAccess:            {},
-		EnvPluginDBIsolation:         {},
-		EnvPluginLegacySharedDBOptIn: {},
-		EnvPluginSecretsDir:          {},
-		EnvPluginPoolDivisor:         {},
-		EnvPluginDBPoolerMode:        {},
-		EnvPluginBundleDir:           {},
+		EnvPluginMode:        {},
+		EnvPluginID:          {},
+		EnvPluginVersion:     {},
+		EnvPermissionsSHA256: {},
+		EnvPluginRuntime:     {},
+		EnvPluginListenAddr:  {},
+		EnvPluginProbeAddr:   {},
+		EnvPluginGatewayURL:  {},
+		EnvCoreGatewaySAN:    {},
+		EnvPluginTLSDir:      {},
+		EnvPluginDBDSNFile:   {},
+		EnvPluginDBAccess:    {},
+		EnvPluginDBIsolation: {},
+		EnvPluginSecretsDir:  {},
+		EnvPluginPoolDivisor: {},
+		EnvPluginBundleDir:   {},
 	}
 	for _, e := range p.Spec.Env {
 		if _, isReserved := reserved[e.Name]; !isReserved {
@@ -361,7 +306,8 @@ func BuildDeploymentWithImages(p *mmv2alpha1.MattermostPlugin, tlsSecretName, db
 			},
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{
-					Labels: labels,
+					Labels:      labels,
+					Annotations: podAnnotations,
 				},
 				Spec: corev1.PodSpec{
 					ServiceAccountName:            resName,
@@ -370,7 +316,7 @@ func BuildDeploymentWithImages(p *mmv2alpha1.MattermostPlugin, tlsSecretName, db
 					ImagePullSecrets:              p.Spec.ImagePullSecrets,
 					SecurityContext:               podSecurity,
 					InitContainers:                initContainers,
-					Containers:                    append([]corev1.Container{container}, sidecars...),
+					Containers:                    []corev1.Container{container},
 					Volumes:                       volumes,
 				},
 			},
@@ -379,12 +325,12 @@ func BuildDeploymentWithImages(p *mmv2alpha1.MattermostPlugin, tlsSecretName, db
 }
 
 // emptyDirVolume returns a size-limited emptyDir volume.
-func emptyDirVolume(name string, medium corev1.StorageMedium, sizeLimit string) corev1.Volume {
+func emptyDirVolume(name, sizeLimit string) corev1.Volume {
 	limit := resource.MustParse(sizeLimit)
 	return corev1.Volume{
 		Name: name,
 		VolumeSource: corev1.VolumeSource{
-			EmptyDir: &corev1.EmptyDirVolumeSource{Medium: medium, SizeLimit: &limit},
+			EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: &limit},
 		},
 	}
 }

@@ -76,11 +76,10 @@ type DesiredPlugin struct {
 	MaxReplicas        int32                           `json:"max_replicas,omitempty"`
 
 	// Optional Operator-only overrides (not required from Core gateway.DesiredPlugin).
-	Placement                mmv2alpha1.PluginPlacement `json:"placement,omitempty"`
-	AllowUnpinnedImage       bool                       `json:"allow_unpinned_image,omitempty"`
-	LoaderImage              string                     `json:"loader_image,omitempty"`
-	RunnerImage              string                     `json:"runner_image,omitempty"`
-	AcknowledgedCapabilities []string                   `json:"acknowledged_capabilities,omitempty"`
+	Placement          mmv2alpha1.PluginPlacement `json:"placement,omitempty"`
+	AllowUnpinnedImage bool                       `json:"allow_unpinned_image,omitempty"`
+	LoaderImage        string                     `json:"loader_image,omitempty"`
+	RunnerImage        string                     `json:"runner_image,omitempty"`
 }
 
 // DesiredStateSyncer pulls desired plugin state from Core over mTLS and reconciles
@@ -393,24 +392,22 @@ func (s *DesiredStateSyncer) buildDesiredSpec(mm *mmv1beta.Mattermost, dp Desire
 	}
 
 	spec := mmv2alpha1.MattermostPluginSpec{
-		PluginID:                 dp.PluginID,
-		Version:                  dp.Version,
-		MattermostRef:            corev1.LocalObjectReference{Name: mm.Name},
-		Placement:                placement,
-		Runtime:                  runtimeMode,
-		Image:                    dp.Image,
-		AllowUnpinnedImage:       dp.AllowUnpinnedImage,
-		Replicas:                 &replicas,
-		ConfigSource:             mmv2alpha1.PluginConfigSourceConsole,
-		PermissionsSHA256:        dp.PermissionsSHA256,
-		AcknowledgedCapabilities: dp.AcknowledgedCapabilities,
-		PrivilegedApproved:       dp.PrivilegedApproved,
-		Hooks:                    dp.Hooks,
+		PluginID:           dp.PluginID,
+		Version:            dp.Version,
+		MattermostRef:      corev1.LocalObjectReference{Name: mm.Name},
+		Placement:          placement,
+		Runtime:            runtimeMode,
+		Image:              dp.Image,
+		AllowUnpinnedImage: dp.AllowUnpinnedImage,
+		Replicas:           &replicas,
+		ConfigSource:       mmv2alpha1.PluginConfigSourceConsole,
+		PermissionsSHA256:  dp.PermissionsSHA256,
+		PrivilegedApproved: dp.PrivilegedApproved,
+		Hooks:              dp.Hooks,
 		// The API server fills in the CRD's defaults. Without them here, every sync would see a
 		// difference and update the CR.
 		Database: mmv2alpha1.PluginDatabaseSpec{
-			Access:     dp.DatabaseAccess,
-			PoolerMode: "direct",
+			Access: dp.DatabaseAccess,
 		},
 		TLS: mmv2alpha1.PluginTLSSpec{
 			Mode:             mmv2alpha1.PluginTLSModeOperatorCA,

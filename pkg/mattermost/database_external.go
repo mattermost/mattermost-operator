@@ -27,7 +27,7 @@ type ExternalDBConfig struct {
 
 // DefaultExternalDBConnectionStringKey is the Secret key used when the user
 // has not overridden ExternalDatabase.ConnectionStringKey.
-const DefaultExternalDBConnectionStringKey = "DB_CONNECTION_STRING"
+const DefaultExternalDBConnectionStringKey = database.DefaultConnectionStringKey
 
 func NewExternalDBConfig(mattermost *mmv1beta.Mattermost, secret corev1.Secret) (*ExternalDBConfig, error) {
 	if mattermost.Spec.Database.External == nil {

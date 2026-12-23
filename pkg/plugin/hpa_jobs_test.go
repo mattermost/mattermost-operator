@@ -34,14 +34,14 @@ func TestBuildHPA(t *testing.T) {
 func TestBuildOnInstallAndSelfTestJobs(t *testing.T) {
 	p := samplePlugin("com.mattermost.weave")
 	p.Spec.Runtime = mmv2alpha1.PluginRuntimeNative
-	assert.Nil(t, BuildOnInstallJob(p, "tls", "db", "", ""))
+	assert.Nil(t, BuildOnInstallJob(p, "tls", nil, "", ""))
 	assert.Nil(t, BuildNetworkPolicySelfTestJob(p))
 
 	p.Spec.OnInstall = &mmv2alpha1.PluginOnInstallSpec{
 		Enabled:  true,
 		Revision: "r1",
 	}
-	installJob := BuildOnInstallJob(p, mmv2alpha1.TLSSecretName(p.Spec.PluginID), "", "", "")
+	installJob := BuildOnInstallJob(p, mmv2alpha1.TLSSecretName(p.Spec.PluginID), nil, "", "")
 	require.NotNil(t, installJob)
 	assert.Contains(t, installJob.Name, "-install-")
 	assert.Nil(t, installJob.Spec.Template.Spec.Containers[0].LivenessProbe)
@@ -49,7 +49,7 @@ func TestBuildOnInstallAndSelfTestJobs(t *testing.T) {
 	bundled := p.DeepCopy()
 	bundled.Spec.Image = ""
 	bundled.Spec.Bundle = &mmv2alpha1.PluginBundleSource{BundleURL: "https://core/bundle", BundleSHA256: "abc"}
-	bundledJob := BuildOnInstallJob(bundled, "tls", "", "mirror/loader:1", "mirror/runner:1")
+	bundledJob := BuildOnInstallJob(bundled, "tls", nil, "mirror/loader:1", "mirror/runner:1")
 	assert.Equal(t, "mirror/loader:1", bundledJob.Spec.Template.Spec.Containers[0].Image, "a mirrored image set on the operator must be used")
 
 	foundHookEnv := false

@@ -44,19 +44,10 @@ const (
 type PluginDatabaseAccess string
 
 const (
-	// PluginDatabaseAccessOwnTables gives the plugin its own schema. It requires runtime native.
+	// PluginDatabaseAccessOwnTables would limit the plugin to its own schema. It is not supported yet.
 	PluginDatabaseAccessOwnTables PluginDatabaseAccess = "own_tables"
 	// PluginDatabaseAccessAllTables lets the plugin do everything Core's database role can do.
 	PluginDatabaseAccessAllTables PluginDatabaseAccess = "all_tables"
-)
-
-// PluginPoolerMode selects the database connection pooler mode.
-// +kubebuilder:validation:Enum=direct;transaction
-type PluginPoolerMode string
-
-const (
-	PluginPoolerModeDirect      PluginPoolerMode = "direct"
-	PluginPoolerModeTransaction PluginPoolerMode = "transaction"
 )
 
 // PluginTLSMode selects how mTLS certificates are issued for the plugin pod.
@@ -78,16 +69,6 @@ const (
 	PluginStateFailed           PluginState = "failed"
 	PluginStateApprovalRequired PluginState = "approvalRequired"
 	PluginStateSkewRejected     PluginState = "skewRejected"
-)
-
-// RotationState tracks paired-role database credential rotation in CR status.
-// +kubebuilder:validation:Enum=idle;overlapping;converged
-type RotationState string
-
-const (
-	RotationStateIdle        RotationState = "idle"
-	RotationStateOverlapping RotationState = "overlapping"
-	RotationStateConverged   RotationState = "converged"
 )
 
 // CutoverPhase tracks live Mode 1 -> Mode 2/4 placement cutover and rollback (§4.2).
@@ -175,95 +156,14 @@ type PluginStaticFilter struct {
 	PostTypes []string `json:"postTypes,omitempty"`
 }
 
-// PluginProvisionerSpec configures the Mode 4 Operator Provisioner Job.
-type PluginProvisionerSpec struct {
-	// Image is the container image used for the short-lived DB provisioner Job.
-	// +optional
-	Image string `json:"image,omitempty"`
-	// CoreDBSecretName references the installation's scoped DB Secret used to call mm_provision.
-	// +optional
-	CoreDBSecretName string `json:"coreDBSecretName,omitempty"`
-	// ServiceAccountName optionally overrides the Provisioner Job ServiceAccount.
-	// +optional
-	ServiceAccountName string `json:"serviceAccountName,omitempty"`
-}
-
-// PluginCredentialHelperSpec configures the standalone IAM/Entra token sidecar (§3.2).
-type PluginCredentialHelperSpec struct {
-	// Provider selects the cloud token provider ("aws-iam", "gcp-iam", or "azure-entra").
-	// +kubebuilder:validation:Enum=aws-iam;gcp-iam;azure-entra
-	Provider string `json:"provider"`
-	// Image is the standalone credential-helper container image.
-	// +kubebuilder:validation:MinLength=1
-	Image string `json:"image"`
-	// RefreshIntervalSeconds overrides the token refresh cadence (default 600s for 15m RDS tokens).
-	// +optional
-	RefreshIntervalSeconds int32 `json:"refreshIntervalSeconds,omitempty"`
-}
-
-// PluginDatabaseSpec configures database access and provisioning for a plugin.
+// PluginDatabaseSpec configures database access for a plugin.
 type PluginDatabaseSpec struct {
-	// Access selects direct database access: "own_tables" (runtime native only), "all_tables"
-	// (everything Core's database role can do), or empty for no database credentials.
-	// The provisioner can grant all_tables only if Core connects to PostgreSQL with a role that
-	// is neither a superuser nor the master user of a managed database such as Amazon RDS.
+	// Access selects direct database access. Empty means none. With "all_tables" the plugin
+	// connects to PostgreSQL as Mattermost does, with the installation's own database Secret, so
+	// approve it only for a plugin that you trust. "own_tables" is not supported yet: a plugin
+	// that asks for it does not run.
 	// +optional
 	Access PluginDatabaseAccess `json:"access,omitempty"`
-
-	// LegacySharedOptIn explicitly opts a Mode 2 plugin-runner into Core's shared DB, like access all_tables.
-	// Disabled by default (Mode 2 pilots receive zero DB credentials).
-	// +optional
-	LegacySharedOptIn bool `json:"legacySharedOptIn,omitempty"`
-
-	// ExistingSecret references a DBA/Vault/CNPG pre-provisioned Secret containing primary.dsn.
-	// +optional
-	ExistingSecret string `json:"existingSecret,omitempty"`
-
-	// ExternalDsnSecret references an external Postgres DSN Secret (legal only for pure own_tables).
-	// +optional
-	ExternalDsnSecret string `json:"externalDsnSecret,omitempty"`
-
-	// PoolerMode selects SDK pooler-safe mode ("direct" or "transaction").
-	// +kubebuilder:default=direct
-	// +optional
-	PoolerMode PluginPoolerMode `json:"poolerMode,omitempty"`
-
-	// MaxOpenConns is the aggregate connection budget across all replicas.
-	// Budgets exceeding MaxConnCeiling (default 32; DEC-9) are rejected explicitly, never clamped.
-	// +optional
-	MaxOpenConns int32 `json:"maxOpenConns,omitempty"`
-
-	// MaxConnCeiling optionally overrides the default connection ceiling (32; DEC-9).
-	// +optional
-	MaxConnCeiling int32 `json:"maxConnCeiling,omitempty"`
-
-	// ReplicaDsnEnabled exposes MM_PLUGIN_DB_REPLICA_DSN_FILE=/var/run/secrets/mattermost/db/replica.dsn.
-	// +optional
-	ReplicaDsnEnabled bool `json:"replicaDsnEnabled,omitempty"`
-
-	// SessionDsnEnabled exposes MM_PLUGIN_DB_SESSION_DSN_FILE=/var/run/secrets/mattermost/db/session.dsn.
-	// +optional
-	SessionDsnEnabled bool `json:"sessionDsnEnabled,omitempty"`
-
-	// RotationGeneration triggers a paired-role credential rotation when incremented above status.database.dsnGeneration.
-	// +optional
-	RotationGeneration int64 `json:"rotationGeneration,omitempty"`
-
-	// RotationAbort aborts an in-progress overlapping rotation back to idle and disables the inactive slot.
-	// +optional
-	RotationAbort bool `json:"rotationAbort,omitempty"`
-
-	// RotationEmergency bypasses the convergence grace wait during an emergency credential revocation.
-	// +optional
-	RotationEmergency bool `json:"rotationEmergency,omitempty"`
-
-	// CredentialHelper configures an optional IAM/Entra sidecar writing primary.dsn to an in-memory volume.
-	// +optional
-	CredentialHelper *PluginCredentialHelperSpec `json:"credentialHelper,omitempty"`
-
-	// Provisioner configures the Operator-managed Provisioner Job for Mode 4 dynamic DB provisioning.
-	// +optional
-	Provisioner *PluginProvisionerSpec `json:"provisioner,omitempty"`
 }
 
 // PluginEgressSpec configures allow-only egress rules for Operator-generated NetworkPolicy.
@@ -294,11 +194,12 @@ type PluginEgressSpec struct {
 	// +optional
 	CoreValkeyCIDRs []string `json:"coreValkeyCIDRs,omitempty"`
 
-	// DatabaseCIDRs lists the plugin's own DB endpoint CIDRs (permitted only when the plugin has database access).
+	// DatabaseCIDRs limits the database route of a plugin with database access to these CIDRs. If it
+	// is empty, the plugin can reach DatabasePort on any address. Without database access it has no effect.
 	// +optional
 	DatabaseCIDRs []string `json:"databaseCIDRs,omitempty"`
 
-	// DatabasePort overrides the plugin DB port (defaults to 5432).
+	// DatabasePort is the port of the database or connection pooler in Mattermost's DSN (defaults to 5432).
 	// +kubebuilder:default=5432
 	// +optional
 	DatabasePort int32 `json:"databasePort,omitempty"`
@@ -351,7 +252,7 @@ type PluginAutoscalingSpec struct {
 	// +kubebuilder:validation:Minimum=1
 	// +optional
 	MinReplicas *int32 `json:"minReplicas,omitempty"`
-	// MaxReplicas is the upper scaling bound (also used for MM_PLUGIN_POOL_DIVISOR and DB budget preflight).
+	// MaxReplicas is the upper scaling bound (also used for MM_PLUGIN_POOL_DIVISOR).
 	// +kubebuilder:validation:Minimum=1
 	MaxReplicas int32 `json:"maxReplicas"`
 	// TargetCPUUtilizationPercentage sets the default CPU target when CustomMetrics is empty (defaults to 75).
@@ -518,10 +419,6 @@ type MattermostPluginSpec struct {
 	// +optional
 	PermissionsSHA256 string `json:"permissionsSha256,omitempty"`
 
-	// AcknowledgedCapabilities lists explicitly acknowledged Elevated/Privileged capabilities.
-	// +optional
-	AcknowledgedCapabilities []string `json:"acknowledgedCapabilities,omitempty"`
-
 	// PrivilegedApproved explicitly approves a plugin in Core's Privileged risk tier. That is every
 	// plugin with runtime runner, database access all_tables, or a Privileged API scope.
 	// Must be true before the Operator deploys pods.
@@ -532,7 +429,7 @@ type MattermostPluginSpec struct {
 	// +optional
 	StaticFilters map[string]PluginStaticFilter `json:"staticFilters,omitempty"`
 
-	// Database configures database access, opt-out secrets, and provisioning.
+	// Database configures the plugin's database access.
 	// +optional
 	Database PluginDatabaseSpec `json:"database,omitempty"`
 
@@ -569,30 +466,10 @@ type PluginTLSStatus struct {
 	SecretName string `json:"secretName,omitempty"`
 }
 
-// PluginDatabaseStatus tracks DB provisioning and paired-role rotation state owned by CR status.
+// PluginDatabaseStatus reports the plugin's database access.
 type PluginDatabaseStatus struct {
-	// RotationState is the paired-role rotation state machine ("idle", "overlapping", "converged").
-	RotationState RotationState `json:"rotationState,omitempty"`
-	// ActiveSlot is the currently active paired login slot ("a" or "b").
-	ActiveSlot string `json:"activeSlot,omitempty"`
-	// InactiveSlot is the target slot being prepared during an overlapping rotation.
-	InactiveSlot string `json:"inactiveSlot,omitempty"`
-	// DSNGeneration is incremented on each completed credential rotation.
-	DSNGeneration int64 `json:"dsnGeneration,omitempty"`
-	// RotationStartedAt records when the current overlapping rotation began (20m grace window).
-	// +optional
-	RotationStartedAt *metav1.Time `json:"rotationStartedAt,omitempty"`
-	// SecretName is the active DB Secret mounted by the plugin pod (empty without database access).
+	// SecretName is the installation's database Secret that the plugin pod mounts.
 	SecretName string `json:"secretName,omitempty"`
-	// ProvisionedFor is the runtime and database access that the plugin's roles were last
-	// provisioned for, such as "native/own_tables". Empty while provisioning is pending.
-	ProvisionedFor string `json:"provisionedFor,omitempty"`
-	// ProvisionerJobName is the most recent Provisioner Job created for this plugin.
-	ProvisionerJobName string `json:"provisionerJobName,omitempty"`
-	// DisableJobName is the most recent disable-old-slot Provisioner Job created during rotation cleanup.
-	DisableJobName string `json:"disableJobName,omitempty"`
-	// IsolationLevel records the expected/measured DB isolation level ("isolated", "shared", "external-unverified").
-	IsolationLevel string `json:"isolationLevel,omitempty"`
 }
 
 // MattermostPluginStatus defines the observed state of a MattermostPlugin.
@@ -603,8 +480,6 @@ type MattermostPluginStatus struct {
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
 	// DNSSlug is the deterministic <= 33-char Kubernetes DNS slug derived from pluginID.
 	DNSSlug string `json:"dnsSlug,omitempty"`
-	// PGSlug is the deterministic <= 20-byte PostgreSQL slug derived from pluginID.
-	PGSlug string `json:"pgSlug,omitempty"`
 	// ServiceName is the headless Service name (mm-plugin-<dns_slug>).
 	ServiceName string `json:"serviceName,omitempty"`
 	// SAN is the plugin mTLS DNS Subject Alternative Name (mm-plugin-<dns_slug>.<ns>.svc).
@@ -616,7 +491,7 @@ type MattermostPluginStatus struct {
 	// TLS reports certificate and CA rollover status.
 	// +optional
 	TLS *PluginTLSStatus `json:"tls,omitempty"`
-	// Database reports DB provisioning and rotation status.
+	// Database reports the plugin's database access. It is empty for a plugin without one.
 	// +optional
 	Database *PluginDatabaseStatus `json:"database,omitempty"`
 	// OnInstallJobName records the most recent cluster-once OnInstall Job name.
@@ -710,16 +585,8 @@ func (p *MattermostPlugin) EffectiveRuntime() PluginRuntime {
 	return p.Spec.Runtime
 }
 
-// DatabaseAccess returns the plugin's database access. As in Core, legacySharedOptIn gives a
-// Mode 2 plugin all_tables.
-func (p *MattermostPlugin) DatabaseAccess() PluginDatabaseAccess {
-	if p.Spec.Database.Access == "" && p.Spec.Database.LegacySharedOptIn && p.EffectiveRuntime() == PluginRuntimeRunner {
-		return PluginDatabaseAccessAllTables
-	}
-	return p.Spec.Database.Access
-}
-
-// RequiresDatabase returns true if the plugin receives database credentials and :5432 egress.
+// RequiresDatabase reports whether the plugin gets Mattermost's database Secret and a network
+// route to the database.
 func (p *MattermostPlugin) RequiresDatabase() bool {
-	return p.DatabaseAccess() != ""
+	return p.Spec.Database.Access == PluginDatabaseAccessAllTables
 }
