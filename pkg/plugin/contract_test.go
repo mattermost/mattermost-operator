@@ -69,7 +69,6 @@ func TestCoreAndSDKContractConstants(t *testing.T) {
 	assert.Equal(t, mmv2alpha1.PluginRuntime("native"), mmv2alpha1.PluginRuntimeNative)
 
 	// Shared database access vocabulary from Core's server/public/pluginv2/contract.
-	assert.Equal(t, pluginv2contract.DatabaseAccessOwnTables, string(mmv2alpha1.PluginDatabaseAccessOwnTables))
 	assert.Equal(t, pluginv2contract.DatabaseAccessAllTables, string(mmv2alpha1.PluginDatabaseAccessAllTables))
 
 	// Shared ports and registry schema version from server/public/pluginv2/contract.
@@ -127,24 +126,23 @@ func TestContractPermissionsSHA256GoldenVectors(t *testing.T) {
 			perm: pluginv2contract.ManifestPermissions{
 				PluginID:                 "com.example.metrics",
 				Scopes:                   []string{"files:write_prefix", "commands:write", "config:site"},
-				DatabaseAccess:           pluginv2contract.DatabaseAccessOwnTables,
-				IsolationLevel:           pluginv2contract.IsolationIsolated,
+				IsolationLevel:           pluginv2contract.IsolationNone,
 				StaticHooks:              []string{"ServeHTTP", "ExecuteCommand"},
 				AllowedFilestorePrefixes: []string{"plugins/com.example.metrics/exports/"},
 				DeclaredCommandTriggers:  []string{"metrics"},
 			},
-			want: "53577b565372e5a43c28e8de7e98ebf0b8f9eee650ba21c4d484fc32350572c0",
+			want: "4cec1ad762e917181a2f8f40026d233750266cb80f2ee69456be14ff389778af",
 		},
 		{
 			name: "all_tables",
 			perm: pluginv2contract.ManifestPermissions{
 				PluginID:       "com.example.audit",
-				Scopes:         []string{"db:privileged", "files:read_all_bypass_membership"},
+				Scopes:         []string{"files:read_all_bypass_membership"},
 				DatabaseAccess: pluginv2contract.DatabaseAccessAllTables,
 				IsolationLevel: pluginv2contract.IsolationShared,
 				FailClosed:     true,
 			},
-			want: "d5bd57b2c7ff56f1458dd93ce3816ae308fda134dd03a43227447c2499f1181e",
+			want: "dc48bca0591b538b3529a3d6d8afe71fdb757e425258c683a74fcd4db5348532",
 		},
 	}
 
