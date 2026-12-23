@@ -138,6 +138,11 @@ func (in *MattermostPluginSpec) DeepCopyInto(out *MattermostPluginSpec) {
 		*out = new(PluginAutoscalingSpec)
 		(*in).DeepCopyInto(*out)
 	}
+	if in.Hooks != nil {
+		in, out := &in.Hooks, &out.Hooks
+		*out = make([]string, len(*in))
+		copy(*out, *in)
+	}
 	if in.OnInstall != nil {
 		in, out := &in.OnInstall, &out.OnInstall
 		*out = new(PluginOnInstallSpec)

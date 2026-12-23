@@ -71,6 +71,7 @@ type DesiredPlugin struct {
 	Runtime            mmv2alpha1.PluginRuntime        `json:"runtime,omitempty"`
 	DatabaseAccess     mmv2alpha1.PluginDatabaseAccess `json:"database_access,omitempty"`
 	PrivilegedApproved bool                            `json:"privileged_approved,omitempty"`
+	Hooks              []string                        `json:"hooks,omitempty"`
 	Replicas           int32                           `json:"replicas,omitempty"`
 	MaxReplicas        int32                           `json:"max_replicas,omitempty"`
 
@@ -223,7 +224,7 @@ func (s *DesiredStateSyncer) SyncInstallation(ctx context.Context, mm *mmv1beta.
 		}
 		ownedByMM = append(ownedByMM, item)
 		// With duplicate CRs for a pluginID, a non-console one wins so GitOps keeps precedence.
-		if prev, ok := byPluginID[item.Spec.PluginID]; !ok || IsConsoleManaged(prev) {
+		if prev, ok := byPluginID[item.Spec.PluginID]; !ok || prev.IsConsoleManaged() {
 			byPluginID[item.Spec.PluginID] = item
 		}
 	}
@@ -248,7 +249,7 @@ func (s *DesiredStateSyncer) SyncInstallation(ctx context.Context, mm *mmv1beta.
 		if existing == nil {
 			existing = byName[crName]
 		}
-		if existing != nil && !IsConsoleManaged(existing) {
+		if existing != nil && !existing.IsConsoleManaged() {
 			s.Log.Info("Skipping Console desired plugin due to GitOps precedence conflict",
 				"pluginID", dp.PluginID,
 				"existingCR", existing.Name,
@@ -283,7 +284,7 @@ func (s *DesiredStateSyncer) SyncInstallation(ctx context.Context, mm *mmv1beta.
 				Spec: desiredSpec,
 			}
 			if approvedHash != "" {
-				metav1.SetMetaDataAnnotation(&newCR.ObjectMeta, AnnotationCoreApprovedPermissionsSHA256, approvedHash)
+				metav1.SetMetaDataAnnotation(&newCR.ObjectMeta, pluginres.AnnotationCoreApprovedPermissionsSHA256, approvedHash)
 			}
 			if err := s.Client.Create(ctx, newCR); err != nil {
 				return fmt.Errorf("create console MattermostPlugin %q: %w", crName, err)
@@ -294,12 +295,14 @@ func (s *DesiredStateSyncer) SyncInstallation(ctx context.Context, mm *mmv1beta.
 		}
 
 		specChanged := !apiequality.Semantic.DeepEqual(existing.Spec, desiredSpec)
-		approvedHashChanged := approvedHash != "" && existing.Annotations[AnnotationCoreApprovedPermissionsSHA256] != approvedHash
+		approvedHashChanged := existing.Annotations[pluginres.AnnotationCoreApprovedPermissionsSHA256] != approvedHash
 		if specChanged || approvedHashChanged {
 			updated := existing.DeepCopy()
 			updated.Spec = desiredSpec
 			if approvedHash != "" {
-				metav1.SetMetaDataAnnotation(&updated.ObjectMeta, AnnotationCoreApprovedPermissionsSHA256, approvedHash)
+				metav1.SetMetaDataAnnotation(&updated.ObjectMeta, pluginres.AnnotationCoreApprovedPermissionsSHA256, approvedHash)
+			} else {
+				delete(updated.Annotations, pluginres.AnnotationCoreApprovedPermissionsSHA256)
 			}
 			if err := s.Client.Update(ctx, updated); err != nil {
 				return fmt.Errorf("update console MattermostPlugin %q: %w", existing.Name, err)
@@ -311,7 +314,7 @@ func (s *DesiredStateSyncer) SyncInstallation(ctx context.Context, mm *mmv1beta.
 
 	// Prune console CRs that Core removed or disabled. Other CRs are never deleted.
 	for _, existing := range ownedByMM {
-		if !IsConsoleManaged(existing) {
+		if !existing.IsConsoleManaged() {
 			continue
 		}
 		if _, stillDesired := activeDesiredIDs[existing.Spec.PluginID]; !stillDesired {
@@ -324,11 +327,6 @@ func (s *DesiredStateSyncer) SyncInstallation(ctx context.Context, mm *mmv1beta.
 	}
 
 	return nil
-}
-
-// IsConsoleManaged reports whether a MattermostPlugin CR carries mattermost.com/managed-by=console.
-func IsConsoleManaged(p *mmv2alpha1.MattermostPlugin) bool {
-	return p.Labels[mmv2alpha1.LabelManagedBy] == mmv2alpha1.ManagedByConsole
 }
 
 func (s *DesiredStateSyncer) buildDesiredSpec(mm *mmv1beta.Mattermost, dp DesiredPlugin) (mmv2alpha1.MattermostPluginSpec, error) {
@@ -404,8 +402,16 @@ func (s *DesiredStateSyncer) buildDesiredSpec(mm *mmv1beta.Mattermost, dp Desire
 		PermissionsSHA256:        dp.PermissionsSHA256,
 		AcknowledgedCapabilities: dp.AcknowledgedCapabilities,
 		PrivilegedApproved:       dp.PrivilegedApproved,
+		Hooks:                    dp.Hooks,
+		// The API server fills in the CRD's defaults. Without them here, every sync would see a
+		// difference and update the CR.
 		Database: mmv2alpha1.PluginDatabaseSpec{
-			Access: dp.DatabaseAccess,
+			Access:     dp.DatabaseAccess,
+			PoolerMode: "direct",
+		},
+		TLS: mmv2alpha1.PluginTLSSpec{
+			Mode:             mmv2alpha1.PluginTLSModeOperatorCA,
+			RotateBeforeDays: 30,
 		},
 	}
 	if maxReplicas > 0 {
@@ -462,8 +468,9 @@ func (s *DesiredStateSyncer) httpClientForInstallation(ctx context.Context, mm *
 		return nil, err
 	}
 	return &http.Client{
-		Timeout:   s.Config.RequestTimeout,
-		Transport: &http.Transport{TLSClientConfig: tlsCfg},
+		Timeout: s.Config.RequestTimeout,
+		// The client is used for one request, so an idle connection would never be closed.
+		Transport: &http.Transport{TLSClientConfig: tlsCfg, DisableKeepAlives: true},
 	}, nil
 }
 

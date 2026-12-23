@@ -169,12 +169,14 @@ func TestRegistryYAMLMatchesCorePluginEntry(t *testing.T) {
 			Labels:    map[string]string{mmv2alpha1.LabelManagedBy: mmv2alpha1.ManagedByGitOps},
 		},
 		Spec: mmv2alpha1.MattermostPluginSpec{
-			PluginID:            "com.mattermost.e2ev1",
-			MattermostRef:       corev1.LocalObjectReference{Name: mm.Name},
-			Placement:           mmv2alpha1.PluginPlacementRemote,
-			Runtime:             mmv2alpha1.PluginRuntimeRunner,
-			BridgeSchemaVersion: "1",
-			Database:            mmv2alpha1.PluginDatabaseSpec{LegacySharedOptIn: true},
+			PluginID:                 "com.mattermost.e2ev1",
+			MattermostRef:            corev1.LocalObjectReference{Name: mm.Name},
+			Placement:                mmv2alpha1.PluginPlacementRemote,
+			Runtime:                  mmv2alpha1.PluginRuntimeRunner,
+			BridgeSchemaVersion:      "1",
+			PrivilegedApproved:       true,
+			Database:                 mmv2alpha1.PluginDatabaseSpec{LegacySharedOptIn: true},
+			AcknowledgedCapabilities: []string{CapabilityLegacySharedDB},
 			StaticFilters: map[string]mmv2alpha1.PluginStaticFilter{
 				"MessageWillBePosted": {
 					ChannelTypes:    []string{"O", "P"},
@@ -190,10 +192,12 @@ func TestRegistryYAMLMatchesCorePluginEntry(t *testing.T) {
 			Namespace: "mattermost",
 			Labels:    map[string]string{mmv2alpha1.LabelManagedBy: mmv2alpha1.ManagedByConsole},
 			Annotations: map[string]string{
-				AnnotationAPIScopes: "commands:write,posts:read",
+				AnnotationAPIScopes:                     "commands:write,posts:read",
+				AnnotationCoreApprovedPermissionsSHA256: strings.Repeat("b", 64),
 			},
 		},
 		Spec: mmv2alpha1.MattermostPluginSpec{
+			Hooks:              []string{"UserHasLoggedIn", " MessageHasBeenPosted", "UserHasLoggedIn"},
 			PluginID:           "com.mattermost.e2ev2",
 			Version:            "2.1.0",
 			MattermostRef:      corev1.LocalObjectReference{Name: mm.Name},
@@ -243,6 +247,7 @@ func TestRegistryYAMLMatchesCorePluginEntry(t *testing.T) {
 	assert.Equal(t, strings.Repeat("b", 64), gotV2.PermissionsSHA256)
 	assert.Equal(t, []string{gotV2.ServiceName}, gotV2.Endpoints)
 	assert.Equal(t, []string{"commands:write", "posts:read"}, gotV2.Scopes)
+	assert.Equal(t, []string{"MessageHasBeenPosted", "UserHasLoggedIn"}, gotV2.Hooks)
 }
 
 // TestDeploymentEnvMatchesSDKAndRunnerContract verifies rendered pod env vars use only the

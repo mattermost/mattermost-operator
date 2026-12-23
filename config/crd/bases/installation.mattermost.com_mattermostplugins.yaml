@@ -848,6 +848,13 @@ spec:
                 description: HasClosedGuard marks that this plugin registers fail-closed
                   hooks (requires replicas >= 2 in Mode 4; §4.2).
                 type: boolean
+              hooks:
+                description: |-
+                  Hooks lists the hooks that the plugin's manifest declares. Mattermost calls only these hooks,
+                  and they are part of the permissions hash.
+                items:
+                  type: string
+                type: array
               image:
                 description: |-
                   Image is the container image for the plugin or plugin-runner pod.

@@ -23,12 +23,12 @@ const (
 
 // BuildOnInstallJob builds the cluster-once OnInstall Job (expand-and-contract migrations and
 // webapp asset upload). Returns nil when spec.onInstall is disabled.
-func BuildOnInstallJob(p *mmv2alpha1.MattermostPlugin, tlsSecretName, dbSecretName string) *batchv1.Job {
+func BuildOnInstallJob(p *mmv2alpha1.MattermostPlugin, tlsSecretName, dbSecretName, defaultLoaderImage, defaultRunnerImage string) *batchv1.Job {
 	if p.Spec.OnInstall == nil || !p.Spec.OnInstall.Enabled {
 		return nil
 	}
 
-	dep := BuildDeployment(p, tlsSecretName, dbSecretName)
+	dep := BuildDeploymentWithImages(p, tlsSecretName, dbSecretName, defaultLoaderImage, defaultRunnerImage)
 	podSpec := *dep.Spec.Template.Spec.DeepCopy()
 	podSpec.RestartPolicy = corev1.RestartPolicyOnFailure
 

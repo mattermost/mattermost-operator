@@ -488,6 +488,11 @@ type MattermostPluginSpec struct {
 	// +optional
 	Autoscaling *PluginAutoscalingSpec `json:"autoscaling,omitempty"`
 
+	// Hooks lists the hooks that the plugin's manifest declares. Mattermost calls only these hooks,
+	// and they are part of the permissions hash.
+	// +optional
+	Hooks []string `json:"hooks,omitempty"`
+
 	// OnInstall configures a cluster-once OnInstall Job executed before rolling the Deployment (§4.2).
 	// +optional
 	OnInstall *PluginOnInstallSpec `json:"onInstall,omitempty"`
@@ -658,6 +663,11 @@ type MattermostPluginList struct {
 
 func init() {
 	SchemeBuilder.Register(&MattermostPlugin{}, &MattermostPluginList{})
+}
+
+// IsConsoleManaged reports whether the plugin was installed from the System Console.
+func (p *MattermostPlugin) IsConsoleManaged() bool {
+	return p.Labels[LabelManagedBy] == ManagedByConsole
 }
 
 // EffectiveReplicas returns the desired replica count, defaulting to 1.

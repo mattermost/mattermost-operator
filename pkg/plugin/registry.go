@@ -92,7 +92,7 @@ func BuildRegistryConfigMap(mm *mmv1beta.Mattermost, plugins []mmv2alpha1.Matter
 			protocolVersion = 2
 		}
 		managedBy := mmv2alpha1.ManagedByGitOps
-		if p.Labels[mmv2alpha1.LabelManagedBy] == mmv2alpha1.ManagedByConsole {
+		if p.IsConsoleManaged() {
 			managedBy = mmv2alpha1.ManagedByConsole
 		}
 		var staticFilters map[string]RegistryStaticFilter
@@ -122,7 +122,7 @@ func BuildRegistryConfigMap(mm *mmv1beta.Mattermost, plugins []mmv2alpha1.Matter
 			Endpoints:                          endpoints,
 			BridgeSchemaVersion:                p.Spec.BridgeSchemaVersion,
 			StaticFilters:                      staticFilters,
-			ConsentApproved:                    p.Status.State != mmv2alpha1.PluginStateApprovalRequired,
+			ConsentApproved:                    HasRecordedApproval(p),
 			LegacySharedDBOptIn:                p.Spec.Database.LegacySharedOptIn && runtime == mmv2alpha1.PluginRuntimeRunner,
 			Privileged:                         p.DatabaseAccess() == mmv2alpha1.PluginDatabaseAccessAllTables,
 			PrivilegedApproved:                 p.Spec.PrivilegedApproved,
@@ -130,6 +130,7 @@ func BuildRegistryConfigMap(mm *mmv1beta.Mattermost, plugins []mmv2alpha1.Matter
 			DatabaseAccess:                     string(p.DatabaseAccess()),
 			PermissionsSHA256:                  p.Spec.PermissionsSHA256,
 			Scopes:                             parseAPIScopes(p),
+			Hooks:                              sortedUnique(p.Spec.Hooks),
 			SkipDeactivateOnPlacementMigration: skipDeactivate,
 		})
 	}
@@ -167,22 +168,20 @@ func parseAPIScopes(p *mmv2alpha1.MattermostPlugin) []string {
 	raw := strings.TrimSpace(p.Annotations[AnnotationAPIScopes])
 
 	var candidates []string
-	if strings.HasPrefix(raw, "[") {
-		var parsed []string
-		if err := json.Unmarshal([]byte(raw), &parsed); err == nil {
-			candidates = parsed
-		}
-	}
-	if len(candidates) == 0 {
+	if err := json.Unmarshal([]byte(raw), &candidates); err != nil {
 		candidates = strings.FieldsFunc(raw, func(r rune) bool {
 			return r == ',' || r == '\n' || r == '\r' || r == ' ' || r == '\t'
 		})
 	}
 
+	return sortedUnique(candidates)
+}
+
+func sortedUnique(in []string) []string {
 	var out []string
-	for _, c := range candidates {
-		if c = strings.TrimSpace(c); c != "" {
-			out = append(out, c)
+	for _, s := range in {
+		if s = strings.TrimSpace(s); s != "" {
+			out = append(out, s)
 		}
 	}
 	slices.Sort(out)

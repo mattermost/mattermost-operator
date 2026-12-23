@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -81,6 +82,16 @@ func startEnvtest(t *testing.T) (context.Context, client.Client) {
 	require.True(t, mgr.GetCache().WaitForCacheSync(ctx))
 
 	return ctx, k8sClient
+}
+
+type updateCounter struct {
+	client.Client
+	updates atomic.Int32
+}
+
+func (c *updateCounter) Update(ctx context.Context, obj client.Object, opts ...client.UpdateOption) error {
+	c.updates.Add(1)
+	return c.Client.Update(ctx, obj, opts...)
 }
 
 func TestMattermostPluginEnvtestE2E(t *testing.T) {
@@ -351,12 +362,14 @@ func TestMattermostPluginEnvtestE2E(t *testing.T) {
 			Revision: 1,
 			Plugins: []DesiredPlugin{
 				{
-					PluginID:     "com.mattermost.console-demo",
-					Enabled:      true,
-					Source:       SourceBundle,
-					BundleURL:    bundleURL,
-					BundleSHA256: bundleSHA,
-					Replicas:     1,
+					PluginID:          "com.mattermost.console-demo",
+					Enabled:           true,
+					Source:            SourceBundle,
+					BundleURL:         bundleURL,
+					BundleSHA256:      bundleSHA,
+					Replicas:          1,
+					PermissionsSHA256: bundleSHA,
+					ConsentApproved:   true,
 				},
 			},
 		})
@@ -400,11 +413,12 @@ func TestMattermostPluginEnvtestE2E(t *testing.T) {
 	privCR := &mmv2alpha1.MattermostPlugin{
 		ObjectMeta: metav1.ObjectMeta{Name: "priv-e2e", Namespace: ns.Name},
 		Spec: mmv2alpha1.MattermostPluginSpec{
-			PluginID:      "com.mattermost.priv-e2e",
-			MattermostRef: corev1.LocalObjectReference{Name: mm.Name},
-			Placement:     mmv2alpha1.PluginPlacementRemote,
-			Runtime:       mmv2alpha1.PluginRuntimeNative,
-			ConfigSource:  mmv2alpha1.PluginConfigSourceConsole,
+			PluginID:          "com.mattermost.priv-e2e",
+			MattermostRef:     corev1.LocalObjectReference{Name: mm.Name},
+			Placement:         mmv2alpha1.PluginPlacementRemote,
+			Runtime:           mmv2alpha1.PluginRuntimeNative,
+			ConfigSource:      mmv2alpha1.PluginConfigSourceConsole,
+			PermissionsSHA256: validHash,
 			Bundle: &mmv2alpha1.PluginBundleSource{
 				BundleURL:    "https://mm-core-gateway.plugin-e2e.svc:8444/v2/operator/bundles/priv-e2e",
 				BundleSHA256: bundleSHA,
@@ -442,13 +456,15 @@ func TestMattermostPluginEnvtestE2E(t *testing.T) {
 			Labels: map[string]string{
 				mmv2alpha1.LabelManagedBy: mmv2alpha1.ManagedByConsole,
 			},
+			Annotations: map[string]string{pluginres.AnnotationCoreApprovedPermissionsSHA256: validHash},
 		},
 		Spec: mmv2alpha1.MattermostPluginSpec{
-			PluginID:      "com.mattermost.v1-bundle",
-			MattermostRef: corev1.LocalObjectReference{Name: mm.Name},
-			Placement:     mmv2alpha1.PluginPlacementRemote,
-			Runtime:       mmv2alpha1.PluginRuntimeRunner,
-			ConfigSource:  mmv2alpha1.PluginConfigSourceConsole,
+			PermissionsSHA256: validHash,
+			PluginID:          "com.mattermost.v1-bundle",
+			MattermostRef:     corev1.LocalObjectReference{Name: mm.Name},
+			Placement:         mmv2alpha1.PluginPlacementRemote,
+			Runtime:           mmv2alpha1.PluginRuntimeRunner,
+			ConfigSource:      mmv2alpha1.PluginConfigSourceConsole,
 			Bundle: &mmv2alpha1.PluginBundleSource{
 				BundleURL:    v1BundleURL,
 				BundleSHA256: bundleSHA,
@@ -616,7 +632,7 @@ func TestMattermostPluginEnvtestCore16DesiredStateAndHashMismatch(t *testing.T) 
 			Name:      "hash-mismatch",
 			Namespace: ns.Name,
 			Annotations: map[string]string{
-				AnnotationCoreApprovedPermissionsSHA256: approvedHash,
+				pluginres.AnnotationCoreApprovedPermissionsSHA256: approvedHash,
 			},
 		},
 		Spec: mmv2alpha1.MattermostPluginSpec{
@@ -676,9 +692,12 @@ func TestMattermostPluginEnvtestCore16DesiredStateAndHashMismatch(t *testing.T) 
 		},
 	}
 
+	var revoked atomic.Bool
 	srv := newMockMTLSCoreServer(t, caBundle, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		resp := DesiredPluginsResponse{Revision: 42, Plugins: slices.Clone(coreFixture.Plugins)}
+		resp.Plugins[0].ConsentApproved = !revoked.Load()
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(coreFixture)
+		_ = json.NewEncoder(w).Encode(resp)
 	}))
 
 	syncCfg := mmv2alpha1.DesiredStateSyncerConfig{AllowConsoleInstalls: true}
@@ -698,4 +717,14 @@ func TestMattermostPluginEnvtestCore16DesiredStateAndHashMismatch(t *testing.T) 
 	}
 	assert.Equal(t, "3.2.1", envMap[pluginres.EnvPluginVersion])
 	assert.Equal(t, approvedHash, envMap[pluginres.EnvPermissionsSHA256])
+
+	counting := &updateCounter{Client: k8sClient}
+	require.NoError(t, NewDesiredStateSyncer(counting, logr.Discard(), syncCfg).SyncAll(ctx))
+	assert.Zero(t, counting.updates.Load(), "a sync without changes must not update the CR")
+
+	revoked.Store(true)
+	require.NoError(t, syncer.SyncAll(ctx))
+	require.Eventually(t, func() bool {
+		return k8sErrors.IsNotFound(k8sClient.Get(ctx, depKey, &dep))
+	}, 15*time.Second, 150*time.Millisecond, "revoking the approval must stop the plugin")
 }

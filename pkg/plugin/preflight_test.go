@@ -94,6 +94,7 @@ func TestPrivilegedReason(t *testing.T) {
 		access     mmv2alpha1.PluginDatabaseAccess
 		placement  mmv2alpha1.PluginPlacement
 		scopes     string
+		hooks      []string
 		privileged bool
 	}{
 		"native":                 {runtime: native, scopes: "posts:read"},
@@ -101,6 +102,8 @@ func TestPrivilegedReason(t *testing.T) {
 		"native all_tables":      {runtime: native, access: mmv2alpha1.PluginDatabaseAccessAllTables, privileged: true},
 		"native bypass scope":    {runtime: native, scopes: "posts:read,files:read_all_bypass_membership", privileged: true},
 		"native db scope":        {runtime: native, scopes: `["db:privileged"]`, privileged: true},
+		"native login hook":      {runtime: native, hooks: []string{"UserHasLoggedIn", "UserWillLogIn"}, privileged: true},
+		"native other hook":      {runtime: native, hooks: []string{"UserHasLoggedIn"}},
 		"runner":                 {runtime: runner, privileged: true},
 		"default runtime":        {privileged: true},
 		"in process has no pods": {placement: mmv2alpha1.PluginPlacementInProcess},
@@ -110,8 +113,73 @@ func TestPrivilegedReason(t *testing.T) {
 			p.Spec.Runtime = tc.runtime
 			p.Spec.Placement = tc.placement
 			p.Spec.Database.Access = tc.access
+			p.Spec.Hooks = tc.hooks
 			p.Annotations = map[string]string{AnnotationAPIScopes: tc.scopes}
 			assert.Equal(t, tc.privileged, PrivilegedReason(p) != "")
 		})
+	}
+}
+
+func TestApproval(t *testing.T) {
+	hash, otherHash := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	for name, tc := range map[string]struct {
+		console          bool
+		configSource     mmv2alpha1.PluginConfigSource
+		runner           bool
+		inProcess        bool
+		privilegedAck    bool
+		hash, coreHash   string
+		missing          string
+		recordedApproval bool
+	}{
+		"gitops native":                        {hash: hash, recordedApproval: true},
+		"gitops native without hash":           {missing: ReasonConsentRequired},
+		"gitops native, console config source": {configSource: mmv2alpha1.PluginConfigSourceConsole, missing: ReasonConsentRequired},
+		"gitops runner":                        {runner: true, privilegedAck: true, recordedApproval: true},
+		"gitops runner without acknowledgment": {runner: true, missing: ReasonPrivilegedApprovalRequired},
+		"in-process runner not acknowledged":   {runner: true, inProcess: true},
+		"console native":                       {console: true, hash: hash, coreHash: hash, recordedApproval: true},
+		"console native not approved":          {console: true, hash: hash, missing: ReasonNotApprovedByCore},
+		"console native, other hash approved":  {console: true, hash: hash, coreHash: otherHash, missing: ReasonPermissionsHashMismatch},
+		"console runner":                       {console: true, runner: true, privilegedAck: true, hash: hash, coreHash: hash, recordedApproval: true},
+		"console runner not approved":          {console: true, runner: true, privilegedAck: true, hash: hash, missing: ReasonNotApprovedByCore},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := samplePlugin("com.example.demo")
+			p.Spec.PrivilegedApproved = tc.privilegedAck
+			p.Spec.PermissionsSHA256 = tc.hash
+			p.Spec.ConfigSource = tc.configSource
+			if !tc.runner {
+				p.Spec.Runtime = mmv2alpha1.PluginRuntimeNative
+			}
+			if tc.inProcess {
+				p.Spec.Placement = mmv2alpha1.PluginPlacementInProcess
+			}
+			if tc.console {
+				p.Spec.ConfigSource = mmv2alpha1.PluginConfigSourceConsole
+				p.Labels = map[string]string{mmv2alpha1.LabelManagedBy: mmv2alpha1.ManagedByConsole}
+			}
+			if tc.coreHash != "" {
+				p.Annotations = map[string]string{AnnotationCoreApprovedPermissionsSHA256: tc.coreHash}
+			}
+
+			reason, _ := MissingApproval(p)
+			assert.Equal(t, tc.missing, reason)
+			assert.Equal(t, tc.recordedApproval, HasRecordedApproval(p))
+		})
+	}
+}
+
+func TestParseAPIScopes(t *testing.T) {
+	for raw, want := range map[string][]string{
+		"":                   nil,
+		"[]":                 nil,
+		`["posts:read"]`:     {"posts:read"},
+		"posts:read, kv:own": {"kv:own", "posts:read"},
+		`["b", "a", "a"]`:    {"a", "b"},
+	} {
+		p := samplePlugin("com.example.demo")
+		p.Annotations = map[string]string{AnnotationAPIScopes: raw}
+		assert.Equal(t, want, parseAPIScopes(p), raw)
 	}
 }

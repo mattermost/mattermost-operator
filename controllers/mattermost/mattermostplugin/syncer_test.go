@@ -36,6 +36,7 @@ import (
 
 	mmv1beta "github.com/mattermost/mattermost-operator/apis/mattermost/v1beta1"
 	mmv2alpha1 "github.com/mattermost/mattermost-operator/apis/mattermost/v2alpha1"
+	pluginres "github.com/mattermost/mattermost-operator/pkg/plugin"
 	plugintls "github.com/mattermost/mattermost-operator/pkg/plugin/tls"
 )
 
@@ -448,6 +449,8 @@ func TestAllTablesApprovalEnforcement(t *testing.T) {
 					BundleSHA256:       sha,
 					DatabaseAccess:     mmv2alpha1.PluginDatabaseAccessAllTables,
 					PrivilegedApproved: approved.Load(),
+					PermissionsSHA256:  sha,
+					ConsentApproved:    true,
 					Replicas:           1,
 				},
 			},
@@ -523,16 +526,20 @@ func TestDesiredStateSyncerV1AndV2RuntimeRouting(t *testing.T) {
 					BundleURL:          "https://mm-core-gateway.mattermost.svc:8444/v2/operator/bundles/v1.tar.gz",
 					BundleSHA256:       sha,
 					PrivilegedApproved: true,
+					PermissionsSHA256:  sha,
+					ConsentApproved:    true,
 					Replicas:           1,
 				},
 				{
-					PluginID:        "com.mattermost.native-v2",
-					Enabled:         true,
-					Source:          SourceBundle,
-					ProtocolVersion: 2,
-					BundleURL:       "https://mm-core-gateway.mattermost.svc:8444/v2/operator/bundles/v2.tar.gz",
-					BundleSHA256:    sha,
-					Replicas:        1,
+					PermissionsSHA256: sha,
+					ConsentApproved:   true,
+					PluginID:          "com.mattermost.native-v2",
+					Enabled:           true,
+					Source:            SourceBundle,
+					ProtocolVersion:   2,
+					BundleURL:         "https://mm-core-gateway.mattermost.svc:8444/v2/operator/bundles/v2.tar.gz",
+					BundleSHA256:      sha,
+					Replicas:          1,
 				},
 			},
 		})
@@ -585,4 +592,54 @@ func TestDesiredStateSyncerV1AndV2RuntimeRouting(t *testing.T) {
 		v2Env[e.Name] = e.Value
 	}
 	assert.NotContains(t, v2Env, "MM_PLUGIN_V1_SUPERVISE")
+}
+
+func TestDesiredStateSyncerRevokesApproval(t *testing.T) {
+	mm, caSecret, caBundle := setupSyncerTestFixtures(t)
+	k8sClient := fake.NewClientBuilder().WithScheme(newTestScheme(t)).WithObjects(mm, caSecret).Build()
+
+	hash := strings.Repeat("a", 64)
+	var consent atomic.Bool
+	consent.Store(true)
+	srv := newMockMTLSCoreServer(t, caBundle, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(DesiredPluginsResponse{Plugins: []DesiredPlugin{{
+			PluginID:          "com.mattermost.demo",
+			Enabled:           true,
+			Image:             "mattermost/demo@sha256:" + hash,
+			PermissionsSHA256: hash,
+			ConsentApproved:   consent.Load(),
+			Hooks:             []string{"MessageHasBeenPosted"},
+		}}})
+	}))
+	cfg := mmv2alpha1.DesiredStateSyncerConfig{AllowConsoleInstalls: true}
+	cfg.CoreDesiredStateURL = srv.URL
+	syncer := NewDesiredStateSyncer(k8sClient, logr.Discard(), cfg)
+
+	ctx := context.Background()
+	cr := &mmv2alpha1.MattermostPlugin{}
+	sync := func() {
+		require.NoError(t, syncer.SyncInstallation(ctx, mm))
+		require.NoError(t, k8sClient.Get(ctx, types.NamespacedName{Name: mmv2alpha1.ResourceName("com.mattermost.demo"), Namespace: mm.Namespace}, cr))
+	}
+
+	sync()
+	assert.Equal(t, hash, cr.Annotations[pluginres.AnnotationCoreApprovedPermissionsSHA256])
+	assert.Equal(t, []string{"MessageHasBeenPosted"}, cr.Spec.Hooks)
+	consent.Store(false)
+	sync()
+	assert.NotContains(t, cr.Annotations, pluginres.AnnotationCoreApprovedPermissionsSHA256)
+}
+
+func TestDesiredStateSyncerClosesConnections(t *testing.T) {
+	mm, caSecret, caBundle := setupSyncerTestFixtures(t)
+	k8sClient := fake.NewClientBuilder().WithScheme(newTestScheme(t)).WithObjects(mm, caSecret).Build()
+	srv := newMockMTLSCoreServer(t, caBundle, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.True(t, r.Close, "the connection must not stay open after the request")
+		_ = json.NewEncoder(w).Encode(DesiredPluginsResponse{})
+	}))
+	cfg := mmv2alpha1.DesiredStateSyncerConfig{AllowConsoleInstalls: true}
+	cfg.CoreDesiredStateURL = srv.URL
+	syncer := NewDesiredStateSyncer(k8sClient, logr.Discard(), cfg)
+
+	require.NoError(t, syncer.SyncInstallation(context.Background(), mm))
 }

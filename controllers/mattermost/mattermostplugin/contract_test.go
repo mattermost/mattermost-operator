@@ -20,6 +20,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	mmv2alpha1 "github.com/mattermost/mattermost-operator/apis/mattermost/v2alpha1"
+	pluginres "github.com/mattermost/mattermost-operator/pkg/plugin"
 )
 
 // TestDesiredPluginContractWithCoreGatewayPayload feeds the exact JSON shape emitted by
@@ -120,7 +121,7 @@ func TestDesiredPluginContractWithCoreGatewayPayload(t *testing.T) {
 	require.NotNil(t, v1CR.Spec.Bundle)
 	assert.Equal(t, "https://mm-core-gateway.mattermost.svc:8444/v2/operator/bundles/com.mattermost.e2ev1/"+sha, v1CR.Spec.Bundle.BundleURL)
 	assert.Equal(t, sha, v1CR.Spec.Bundle.BundleSHA256)
-	assert.Equal(t, permSHA, v1CR.Annotations[AnnotationCoreApprovedPermissionsSHA256])
+	assert.Equal(t, permSHA, v1CR.Annotations[pluginres.AnnotationCoreApprovedPermissionsSHA256])
 
 	v2Key := types.NamespacedName{Name: mmv2alpha1.ResourceName("com.mattermost.e2ev2"), Namespace: mm.Namespace}
 	v2CR := &mmv2alpha1.MattermostPlugin{}
@@ -129,7 +130,7 @@ func TestDesiredPluginContractWithCoreGatewayPayload(t *testing.T) {
 	assert.Equal(t, mmv2alpha1.PluginRuntimeNative, v2CR.Spec.Runtime)
 	assert.Equal(t, mmv2alpha1.PluginDatabaseAccessAllTables, v2CR.Spec.Database.Access)
 	assert.True(t, v2CR.Spec.PrivilegedApproved)
-	assert.Equal(t, permSHA, v2CR.Annotations[AnnotationCoreApprovedPermissionsSHA256])
+	assert.Equal(t, permSHA, v2CR.Annotations[pluginres.AnnotationCoreApprovedPermissionsSHA256])
 	require.NotNil(t, v2CR.Spec.Replicas)
 	assert.Equal(t, int32(2), *v2CR.Spec.Replicas)
 	require.NotNil(t, v2CR.Spec.MaxReplicas)

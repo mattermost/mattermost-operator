@@ -8,8 +8,6 @@ import (
 	"context"
 	"fmt"
 	"maps"
-	"slices"
-	"strings"
 	"time"
 
 	"github.com/go-logr/logr"
@@ -47,10 +45,6 @@ const (
 	ConditionRotationStalled            = "RotationStalled"
 	ConditionTLSReady                   = "TLSReady"
 	ConditionDBReady                    = "DatabaseReady"
-
-	// AnnotationCoreApprovedPermissionsSHA256 records the permissions hash Core approved.
-	// When present, spec.permissionsSha256 must match it before pods are rolled out.
-	AnnotationCoreApprovedPermissionsSHA256 = "installation.mattermost.com/core-approved-permissions-sha256"
 
 	defaultMaxConcurrentReconciles = 8
 	requeueNotReady                = 10 * time.Second
@@ -114,7 +108,7 @@ func (r *MattermostPluginReconciler) Reconcile(ctx context.Context, req ctrl.Req
 	p := &mmv2alpha1.MattermostPlugin{}
 	if err := r.Get(ctx, req.NamespacedName, p); err != nil {
 		if k8sErrors.IsNotFound(err) {
-			return ctrl.Result{}, nil
+			return ctrl.Result{}, r.refreshRegistries(ctx, req.Namespace)
 		}
 		return ctrl.Result{}, err
 	}
@@ -139,7 +133,26 @@ func (r *MattermostPluginReconciler) Reconcile(ctx context.Context, req ctrl.Req
 	p.Status.ServiceName = mmv2alpha1.ResourceName(p.Spec.PluginID)
 	p.Status.SAN = mmv2alpha1.PluginSAN(p.Spec.PluginID, p.Namespace)
 
-	// Every gate below returns before the Deployment is touched, so existing replicas keep serving.
+	// A missing approval stops the plugin. The other gates below leave existing replicas running.
+	approvalReason, approvalMessage := pluginres.MissingApproval(p)
+	if approvalReason == pluginres.ReasonPrivilegedApprovalRequired {
+		r.setCondition(p, ConditionPrivilegedApprovalRequired, metav1.ConditionTrue, approvalReason, approvalMessage)
+	} else {
+		r.setCondition(p, ConditionPrivilegedApprovalRequired, metav1.ConditionFalse, "PrivilegedApprovedOrNotRequired", "Privileged approval satisfied or not required")
+	}
+	if approvalReason != "" {
+		reqLogger.Info("Stopping plugin that is not approved", "pluginID", p.Spec.PluginID, "reason", approvalReason, "message", approvalMessage)
+		r.setCondition(p, ConditionApprovalRequired, metav1.ConditionTrue, approvalReason, approvalMessage)
+		if err := r.stopPlugin(ctx, p); err != nil {
+			return ctrl.Result{}, fmt.Errorf("stop plugin that is not approved: %w", err)
+		}
+		if err := r.reconcileRegistryConfigMap(ctx, mm); err != nil {
+			return ctrl.Result{}, fmt.Errorf("reconcile registry ConfigMap: %w", err)
+		}
+	} else {
+		r.setCondition(p, ConditionApprovalRequired, metav1.ConditionFalse, "Approved", "Required capabilities and permissions hash acknowledged")
+	}
+
 	if reason := checkVersionSkew(p, mm); reason != "" {
 		reqLogger.Info("Rejecting Mode 2 plugin-runner rollout due to version skew", "reason", reason)
 		return r.blockRollout(ctx, p, mmv2alpha1.PluginStateSkewRejected, "VersionSkewDetected", reason, ConditionVersionSkew)
@@ -164,23 +177,9 @@ func (r *MattermostPluginReconciler) Reconcile(ctx context.Context, req ctrl.Req
 	}
 	r.setCondition(p, ConditionPreflightFailed, metav1.ConditionFalse, "PreflightPassed", "Preflight checks passed")
 
-	if reason := pluginres.PrivilegedReason(p); reason != "" && !p.Spec.PrivilegedApproved {
-		reqLogger.Info("Blocking privileged plugin rollout pending explicit privilegedApproved acknowledgement", "pluginID", p.Spec.PluginID, "reason", reason)
-		return r.blockRollout(ctx, p, mmv2alpha1.PluginStateApprovalRequired, "PrivilegedApprovalRequired",
-			fmt.Sprintf("Plugin is in the Privileged risk tier: %s; set spec.privilegedApproved=true after explicit admin approval to deploy", reason),
-			ConditionPrivilegedApprovalRequired, ConditionApprovalRequired)
+	if approvalReason != "" {
+		return r.blockRollout(ctx, p, mmv2alpha1.PluginStateApprovalRequired, approvalReason, approvalMessage)
 	}
-	r.setCondition(p, ConditionPrivilegedApprovalRequired, metav1.ConditionFalse, "PrivilegedApprovedOrNotRequired", "Privileged approval satisfied or not required")
-
-	if reason := pluginres.ValidateConsent(p); reason != "" {
-		reqLogger.Info("Blocking plugin rollout pending GitOps approval", "reason", reason)
-		return r.blockRollout(ctx, p, mmv2alpha1.PluginStateApprovalRequired, "ConsentRequired", reason, ConditionApprovalRequired)
-	}
-	if reason := checkPermissionsHashMatch(p); reason != "" {
-		reqLogger.Info("Blocking plugin rollout due to permissions hash mismatch with Core", "reason", reason)
-		return r.blockRollout(ctx, p, mmv2alpha1.PluginStateApprovalRequired, "PermissionsHashMismatch", reason, ConditionApprovalRequired)
-	}
-	r.setCondition(p, ConditionApprovalRequired, metav1.ConditionFalse, "Approved", "Required capabilities and permissions hash acknowledged")
 
 	if err := r.reconcileRegistryConfigMap(ctx, mm); err != nil {
 		return ctrl.Result{}, fmt.Errorf("reconcile registry ConfigMap: %w", err)
@@ -197,15 +196,9 @@ func (r *MattermostPluginReconciler) Reconcile(ctx context.Context, req ctrl.Req
 		return ctrl.Result{}, r.Status().Update(ctx, p)
 	}
 
-	if err := r.reconcileCoreGatewayService(ctx, mm); err != nil {
-		return ctrl.Result{}, fmt.Errorf("reconcile core gateway service: %w", err)
-	}
-	caBundle, err := r.reconcileCA(ctx, mm)
+	caBundle, err := r.reconcileCoreGateway(ctx, mm)
 	if err != nil {
-		return ctrl.Result{}, fmt.Errorf("reconcile plugin CA: %w", err)
-	}
-	if err = r.reconcileCoreGatewayTLS(ctx, mm, caBundle); err != nil {
-		return ctrl.Result{}, fmt.Errorf("reconcile core gateway TLS: %w", err)
+		return ctrl.Result{}, err
 	}
 
 	tlsSecretName, tlsStatus, err := r.reconcilePluginTLS(ctx, p, caBundle)
@@ -252,7 +245,7 @@ func (r *MattermostPluginReconciler) Reconcile(ctx context.Context, req ctrl.Req
 	}
 
 	// The OnInstall Job must succeed before the Deployment rolls.
-	if installJob := pluginres.BuildOnInstallJob(p, tlsSecretName, dbSecretName); installJob != nil {
+	if installJob := pluginres.BuildOnInstallJob(p, tlsSecretName, dbSecretName, r.DefaultLoaderImage, r.DefaultRunnerImage); installJob != nil {
 		if err = r.ensureJobExists(ctx, p, installJob); err != nil {
 			return ctrl.Result{}, fmt.Errorf("reconcile OnInstall Job: %w", err)
 		}
@@ -317,6 +310,23 @@ func (r *MattermostPluginReconciler) blockRollout(ctx context.Context, p *mmv2al
 	return ctrl.Result{}, r.Status().Update(ctx, p)
 }
 
+// stopPlugin deletes everything that runs the plugin's code. The NetworkPolicy stays, because the
+// pods need time to terminate.
+func (r *MattermostPluginReconciler) stopPlugin(ctx context.Context, p *mmv2alpha1.MattermostPlugin) error {
+	key := types.NamespacedName{Name: mmv2alpha1.ResourceName(p.Spec.PluginID), Namespace: p.Namespace}
+	if err := r.deleteIfOwned(ctx, p, key, &appsv1.Deployment{}); client.IgnoreNotFound(err) != nil {
+		return err
+	}
+	p.Status.Replicas = 0
+	p.Status.ReadyReplicas = 0
+
+	// A finished Job stays, so that it does not run again after a new approval.
+	if job := p.Status.OnInstallJobName; job != "" && !r.isJobSucceeded(ctx, p.Namespace, job) {
+		return client.IgnoreNotFound(r.deleteIfOwned(ctx, p, types.NamespacedName{Name: job, Namespace: p.Namespace}, &batchv1.Job{}))
+	}
+	return nil
+}
+
 func checkVersionSkew(p *mmv2alpha1.MattermostPlugin, mm *mmv1beta.Mattermost) string {
 	if p.EffectiveRuntime() != mmv2alpha1.PluginRuntimeRunner {
 		return ""
@@ -340,37 +350,6 @@ func (r *MattermostPluginReconciler) setCondition(p *mmv2alpha1.MattermostPlugin
 		Reason:             reason,
 		Message:            msg,
 	})
-}
-
-func (r *MattermostPluginReconciler) reconcileCA(ctx context.Context, mm *mmv1beta.Mattermost) (*plugintls.CABundle, error) {
-	caName := mmv2alpha1.CASecretName(mm.Name)
-	existing := &corev1.Secret{}
-	err := r.Get(ctx, types.NamespacedName{Name: caName, Namespace: mm.Namespace}, existing)
-	if err == nil {
-		return plugintls.ParseCABundle(existing.Data)
-	}
-	if !k8sErrors.IsNotFound(err) {
-		return nil, err
-	}
-
-	ca, err := plugintls.GenerateCA("mattermost-plugin-ca", r.now(), plugintls.DefaultCAValidity)
-	if err != nil {
-		return nil, err
-	}
-
-	secret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      caName,
-			Namespace: mm.Namespace,
-			Labels:    mmv1beta.MattermostResourceLabels(mm.Name),
-		},
-		Type: corev1.SecretTypeOpaque,
-		Data: ca.SecretData(),
-	}
-	if err := r.createOwned(ctx, mm, secret); err != nil {
-		return nil, err
-	}
-	return ca, nil
 }
 
 func (r *MattermostPluginReconciler) createOwned(ctx context.Context, owner metav1.Object, obj client.Object) error {
@@ -402,17 +381,8 @@ func (r *MattermostPluginReconciler) deleteIfOwned(ctx context.Context, p *mmv2a
 	if !metav1.IsControlledBy(obj, p) {
 		return nil
 	}
-	return r.Delete(ctx, obj)
-}
-
-func (r *MattermostPluginReconciler) reconcileCoreGatewayService(ctx context.Context, mm *mmv1beta.Mattermost) error {
-	desired := pluginres.BuildCoreGatewayService(mm)
-	existing := &corev1.Service{}
-	return r.apply(ctx, mm, desired, existing, func() {
-		existing.Spec.Selector = desired.Spec.Selector
-		existing.Spec.Ports = desired.Spec.Ports
-		existing.Labels = desired.Labels
-	})
+	// The API's default for a Job leaves its pods running.
+	return r.Delete(ctx, obj, client.PropagationPolicy(metav1.DeletePropagationBackground))
 }
 
 // ensureLeafSecret keeps a current leaf certificate for san in the TLS Secret at key
@@ -449,13 +419,6 @@ func (r *MattermostPluginReconciler) ensureLeafSecret(ctx context.Context, owner
 		Data: leaf.SecretData(),
 	}
 	return leaf.NotAfter, r.createOwned(ctx, owner, secret)
-}
-
-func (r *MattermostPluginReconciler) reconcileCoreGatewayTLS(ctx context.Context, mm *mmv1beta.Mattermost, ca *plugintls.CABundle) error {
-	key := types.NamespacedName{Name: mmv2alpha1.CoreGatewayTLSSecretName(mm.Name), Namespace: mm.Namespace}
-	_, err := r.ensureLeafSecret(ctx, mm, key, mmv1beta.MattermostResourceLabels(mm.Name), ca,
-		mmv2alpha1.CoreGatewayHost(mm.Namespace), plugintls.DefaultRotateBefore)
-	return err
 }
 
 func (r *MattermostPluginReconciler) reconcilePluginTLS(ctx context.Context, p *mmv2alpha1.MattermostPlugin, ca *plugintls.CABundle) (string, *mmv2alpha1.PluginTLSStatus, error) {
@@ -738,26 +701,6 @@ func (r *MattermostPluginReconciler) reconcilePDB(ctx context.Context, p *mmv2al
 	})
 }
 
-func (r *MattermostPluginReconciler) reconcileRegistryConfigMap(ctx context.Context, mm *mmv1beta.Mattermost) error {
-	list := &mmv2alpha1.MattermostPluginList{}
-	if err := r.List(ctx, list, client.InNamespace(mm.Namespace)); err != nil {
-		return err
-	}
-
-	matching := slices.DeleteFunc(list.Items, func(p mmv2alpha1.MattermostPlugin) bool {
-		return p.Spec.MattermostRef.Name != mm.Name
-	})
-	desired, err := pluginres.BuildRegistryConfigMap(mm, matching)
-	if err != nil {
-		return err
-	}
-	existing := &corev1.ConfigMap{}
-	return r.apply(ctx, mm, desired, existing, func() {
-		existing.Data = desired.Data
-		existing.Labels = desired.Labels
-	})
-}
-
 func (r *MattermostPluginReconciler) cleanupRemoteResources(ctx context.Context, p *mmv2alpha1.MattermostPlugin) error {
 	resName := mmv2alpha1.ResourceName(p.Spec.PluginID)
 	key := types.NamespacedName{Name: resName, Namespace: p.Namespace}
@@ -774,18 +717,4 @@ func (r *MattermostPluginReconciler) cleanupRemoteResources(ctx context.Context,
 		}
 	}
 	return nil
-}
-
-// checkPermissionsHashMatch returns a reason when spec.permissionsSha256 differs from
-// the hash Core approved.
-func checkPermissionsHashMatch(p *mmv2alpha1.MattermostPlugin) string {
-	coreHash := strings.TrimSpace(p.Annotations[AnnotationCoreApprovedPermissionsSHA256])
-	if coreHash == "" {
-		return ""
-	}
-	crHash := strings.TrimSpace(p.Spec.PermissionsSHA256)
-	if !strings.EqualFold(coreHash, crHash) {
-		return fmt.Sprintf("spec.permissionsSha256 (%q) does not match Core-approved permissions hash (%q)", crHash, coreHash)
-	}
-	return ""
 }

@@ -1,0 +1,158 @@
+// Copyright (c) 2017-present Mattermost, Inc. All Rights Reserved.
+// See License.txt for license information.
+
+package mattermostplugin
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	appsv1 "k8s.io/api/apps/v1"
+	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
+	k8sErrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/yaml"
+
+	mmv1beta "github.com/mattermost/mattermost-operator/apis/mattermost/v1beta1"
+	mmv2alpha1 "github.com/mattermost/mattermost-operator/apis/mattermost/v2alpha1"
+	pluginres "github.com/mattermost/mattermost-operator/pkg/plugin"
+)
+
+func readRegistry(t *testing.T, c client.Client, mmName string) []pluginres.RegistryEntry {
+	t.Helper()
+	cm := &corev1.ConfigMap{}
+	require.NoError(t, c.Get(context.Background(), types.NamespacedName{Name: mmv2alpha1.RegistryConfigMapName(mmName), Namespace: "mattermost"}, cm))
+	var doc pluginres.RegistryDocument
+	require.NoError(t, yaml.Unmarshal([]byte(cm.Data[pluginres.RegistryYAMLKey]), &doc))
+	return doc.Plugins
+}
+
+func TestRevokedApprovalStopsPlugin(t *testing.T) {
+	hash := strings.Repeat("a", 64)
+	for name, revoke := range map[string]func(p *mmv2alpha1.MattermostPlugin){
+		"console": func(p *mmv2alpha1.MattermostPlugin) {
+			delete(p.Annotations, pluginres.AnnotationCoreApprovedPermissionsSHA256)
+		},
+		"console, with another gate failing": func(p *mmv2alpha1.MattermostPlugin) {
+			delete(p.Annotations, pluginres.AnnotationCoreApprovedPermissionsSHA256)
+			p.Spec.Image = "mattermost/plugin-demo:unpinned"
+		},
+		"hash changed": func(p *mmv2alpha1.MattermostPlugin) { p.Spec.PermissionsSHA256 = strings.Repeat("b", 64) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			mm := &mmv1beta.Mattermost{ObjectMeta: metav1.ObjectMeta{Name: "mm-prod", Namespace: "mattermost"}}
+			p := &mmv2alpha1.MattermostPlugin{
+				ObjectMeta: metav1.ObjectMeta{
+					Name: "demo", Namespace: "mattermost", UID: "demo-uid",
+					Labels:      map[string]string{mmv2alpha1.LabelManagedBy: mmv2alpha1.ManagedByConsole},
+					Annotations: map[string]string{pluginres.AnnotationCoreApprovedPermissionsSHA256: hash},
+				},
+				Spec: mmv2alpha1.MattermostPluginSpec{
+					PluginID:          "com.example.demo",
+					MattermostRef:     corev1.LocalObjectReference{Name: mm.Name},
+					Runtime:           mmv2alpha1.PluginRuntimeNative,
+					Image:             "mattermost/plugin-demo@sha256:" + strings.Repeat("c", 64),
+					PermissionsSHA256: hash,
+				},
+			}
+			r, c := newFakeReconciler(t, time.Now, mm, p)
+			ctx := context.Background()
+			key := client.ObjectKeyFromObject(p)
+			resKey := types.NamespacedName{Name: mmv2alpha1.ResourceName(p.Spec.PluginID), Namespace: p.Namespace}
+			reconcile := func() {
+				_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: key})
+				require.NoError(t, err)
+				require.NoError(t, c.Get(ctx, key, p))
+			}
+
+			reconcile()
+			require.NoError(t, c.Get(ctx, resKey, &appsv1.Deployment{}))
+			entries := readRegistry(t, c, mm.Name)
+			require.Len(t, entries, 1)
+			assert.True(t, entries[0].ConsentApproved)
+
+			revoke(p)
+			require.NoError(t, c.Update(ctx, p))
+			reconcile()
+			assert.True(t, k8sErrors.IsNotFound(c.Get(ctx, resKey, &appsv1.Deployment{})))
+			assert.NoError(t, c.Get(ctx, resKey, &networkingv1.NetworkPolicy{}), "terminating pods must stay behind the NetworkPolicy")
+			assert.True(t, meta.IsStatusConditionTrue(p.Status.Conditions, ConditionApprovalRequired))
+			assert.False(t, readRegistry(t, c, mm.Name)[0].ConsentApproved)
+		})
+	}
+}
+
+func TestRevokedApprovalStopsRunningOnInstallJob(t *testing.T) {
+	mm := &mmv1beta.Mattermost{ObjectMeta: metav1.ObjectMeta{Name: "mm-prod", Namespace: "mattermost"}}
+	p := &mmv2alpha1.MattermostPlugin{
+		ObjectMeta: metav1.ObjectMeta{Name: "github", Namespace: "mattermost", UID: "github-uid"},
+		Spec: mmv2alpha1.MattermostPluginSpec{
+			PluginID:           "github",
+			MattermostRef:      corev1.LocalObjectReference{Name: mm.Name},
+			Image:              "mattermost/plugin-runner:v10.0.0",
+			PrivilegedApproved: true,
+			OnInstall:          &mmv2alpha1.PluginOnInstallSpec{Enabled: true, Revision: "r1"},
+		},
+	}
+	r, c := newFakeReconciler(t, time.Now, mm, p)
+	ctx := context.Background()
+	key := client.ObjectKeyFromObject(p)
+	setApproved := func(approved bool) {
+		require.NoError(t, c.Get(ctx, key, p))
+		p.Spec.PrivilegedApproved = approved
+		require.NoError(t, c.Update(ctx, p))
+		_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: key})
+		require.NoError(t, err)
+		require.NoError(t, c.Get(ctx, key, p))
+	}
+
+	setApproved(true)
+	jobKey := types.NamespacedName{Name: p.Status.OnInstallJobName, Namespace: p.Namespace}
+	require.NoError(t, c.Get(ctx, jobKey, &batchv1.Job{}))
+	setApproved(false)
+	assert.True(t, k8sErrors.IsNotFound(c.Get(ctx, jobKey, &batchv1.Job{})))
+
+	setApproved(true)
+	completeJob(t, c, jobKey.Name)
+	setApproved(false)
+	assert.NoError(t, c.Get(ctx, jobKey, &batchv1.Job{}), "a finished Job must not run again after a new approval")
+}
+
+func TestDeletedPluginLeavesRegistry(t *testing.T) {
+	mm := &mmv1beta.Mattermost{ObjectMeta: metav1.ObjectMeta{Name: "mm-prod", Namespace: "mattermost"}}
+	other := &mmv1beta.Mattermost{ObjectMeta: metav1.ObjectMeta{Name: "mm-other", Namespace: "mattermost"}}
+	p := &mmv2alpha1.MattermostPlugin{
+		ObjectMeta: metav1.ObjectMeta{Name: "github", Namespace: "mattermost"},
+		Spec: mmv2alpha1.MattermostPluginSpec{
+			PluginID:           "github",
+			MattermostRef:      corev1.LocalObjectReference{Name: mm.Name},
+			Image:              "mattermost/plugin-runner:v10.0.0",
+			PrivilegedApproved: true,
+		},
+	}
+	r, c := newFakeReconciler(t, time.Now, mm, other, p)
+	ctx := context.Background()
+	req := ctrl.Request{NamespacedName: client.ObjectKeyFromObject(p)}
+
+	_, err := r.Reconcile(ctx, req)
+	require.NoError(t, err)
+	require.Len(t, readRegistry(t, c, mm.Name), 1)
+	require.NoError(t, c.Get(ctx, req.NamespacedName, p))
+
+	require.NoError(t, c.Delete(ctx, p))
+	_, err = r.Reconcile(ctx, req)
+	require.NoError(t, err)
+	assert.Empty(t, readRegistry(t, c, mm.Name))
+	otherKey := types.NamespacedName{Name: mmv2alpha1.RegistryConfigMapName(other.Name), Namespace: other.Namespace}
+	assert.True(t, k8sErrors.IsNotFound(c.Get(ctx, otherKey, &corev1.ConfigMap{})))
+}
