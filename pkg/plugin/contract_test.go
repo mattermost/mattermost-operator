@@ -101,6 +101,7 @@ func TestCoreAndSDKContractConstants(t *testing.T) {
 	assert.Equal(t, "PLUGIN_BUNDLE_URL", EnvLoaderBundleURL)
 	assert.Equal(t, "PLUGIN_BUNDLE_SHA256", EnvLoaderBundleSHA256)
 	assert.Equal(t, "PLUGIN_BUNDLE_DIR", EnvLoaderBundleDir)
+	assert.Equal(t, "PLUGIN_EXECUTABLE_LINK", EnvLoaderExecutableLink)
 	assert.Equal(t, "PLUGIN_TLS_CERT", EnvLoaderTLSCert)
 	assert.Equal(t, "PLUGIN_TLS_KEY", EnvLoaderTLSKey)
 	assert.Equal(t, "PLUGIN_TLS_CA", EnvLoaderTLSCA)
@@ -145,6 +146,26 @@ func TestContractPermissionsSHA256GoldenVectors(t *testing.T) {
 				FailClosed:     true,
 			},
 			want: "dc48bca0591b538b3529a3d6d8afe71fdb757e425258c683a74fcd4db5348532",
+		},
+		{
+			name: "egress_hosts",
+			perm: pluginv2contract.ManifestPermissions{
+				PluginID:       "com.example.egress",
+				Scopes:         []string{"config:site"},
+				IsolationLevel: pluginv2contract.IsolationNone,
+				EgressHosts:    []string{"api.example.com", "*.example.org"},
+			},
+			want: "5697cc03b3140d9bc537c1321f1548e54387e5438cc79096cc7df0aeb1beff97",
+		},
+		{
+			name: "core_metrics",
+			perm: pluginv2contract.ManifestPermissions{
+				PluginID:       "com.example.egress",
+				Scopes:         []string{"config:site"},
+				IsolationLevel: pluginv2contract.IsolationNone,
+				CoreMetrics:    true,
+			},
+			want: "652499f9949fcc1f8b104f6cd64aad38ebc35e335b531d4aa3848d6d2f11f66b",
 		},
 	}
 
