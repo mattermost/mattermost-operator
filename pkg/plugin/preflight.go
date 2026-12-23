@@ -65,11 +65,11 @@ func PrivilegedReason(p *mmv2alpha1.MattermostPlugin) string {
 	if p.Spec.Privileged {
 		return "the plugin manifest marks it as Privileged"
 	}
+	if p.IsRunner() {
+		return "a v1 plugin (runtime runner) can use the whole plugin API and database"
+	}
 	if p.RequiresDatabase() {
 		return "it can do everything Core's database role can do (all_tables)"
-	}
-	if p.EffectivePlacement() == mmv2alpha1.PluginPlacementRemote && p.EffectiveRuntime() == mmv2alpha1.PluginRuntimeRunner {
-		return "a v1 plugin (runtime runner) can use the whole plugin API"
 	}
 	for _, scope := range effectiveScopes(p) {
 		if slices.Contains(privilegedScopes, scope) {

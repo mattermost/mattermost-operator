@@ -575,10 +575,10 @@ spec:
                 properties:
                   access:
                     description: |-
-                      Access selects direct database access. Empty means none. With "all_tables" the plugin
-                      connects to PostgreSQL as Mattermost does, with the installation's own database Secret, so
-                      approve it only for a plugin that you trust. "own_tables" is not supported yet: a plugin
-                      that asks for it does not run.
+                      Access selects direct database access. Empty means none, except for runtime runner, which
+                      always has "all_tables". With "all_tables" the plugin connects to PostgreSQL as Mattermost
+                      does, with the installation's own database Secret, so approve it only for a plugin that you
+                      trust. "own_tables" is not supported yet: a plugin that asks for it does not run.
                     enum:
                     - ""
                     - own_tables
@@ -1240,8 +1240,9 @@ spec:
                         x-kubernetes-list-type: atomic
                     type: object
                   egress:
-                    description: Egress configures allow-only egress rules for the
-                      Operator-generated default-deny NetworkPolicy.
+                    description: |-
+                      Egress configures allow-only egress rules for the Operator-generated default-deny NetworkPolicy.
+                      It has no effect for runtime runner, whose egress is not restricted.
                     properties:
                       additionalCIDRs:
                         description: AdditionalCIDRs lists external CIDRs the plugin

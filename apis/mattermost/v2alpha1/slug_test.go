@@ -67,6 +67,9 @@ func TestMattermostPluginHelpers(t *testing.T) {
 	assert.Equal(t, int32(1), p.EffectiveReplicas())
 	assert.Equal(t, PluginPlacementRemote, p.EffectivePlacement())
 	assert.Equal(t, PluginRuntimeRunner, p.EffectiveRuntime())
+	assert.True(t, p.RequiresDatabase(), "a runner always gets the database")
+
+	p.Spec.Runtime = PluginRuntimeNative
 	assert.False(t, p.RequiresDatabase())
 
 	p.Spec.Database.Access = PluginDatabaseAccessOwnTables

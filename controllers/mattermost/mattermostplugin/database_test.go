@@ -61,6 +61,9 @@ func resourceKey(p *mmv2alpha1.MattermostPlugin) types.NamespacedName {
 func TestPluginWithoutDatabaseAccessGetsNothing(t *testing.T) {
 	mm, secret := newExternalDatabase("mattermost", "postgres://mm@db/mm")
 	p := newRunnerPlugin("mattermost", "demo", "")
+	p.Spec.Runtime = mmv2alpha1.PluginRuntimeNative
+	p.Spec.Image = "mattermost/plugin-demo@sha256:" + strings.Repeat("a", 64)
+	p.Spec.PermissionsSHA256 = strings.Repeat("b", 64)
 	p.Spec.OnInstall = &mmv2alpha1.PluginOnInstallSpec{Enabled: true}
 	r, c := newFakeReconciler(t, time.Now, mm, secret, p)
 	ctx := context.Background()
@@ -112,6 +115,8 @@ func TestRefusedDatabaseUseStopsRunningPlugin(t *testing.T) {
 		"Secret without access": {
 			edit: func(p *mmv2alpha1.MattermostPlugin) {
 				p.Spec.Database.Access = ""
+				p.Spec.Runtime = mmv2alpha1.PluginRuntimeNative
+				p.Spec.PermissionsSHA256 = strings.Repeat("a", 64)
 				p.Spec.SecretRefs = []corev1.LocalObjectReference{{Name: "mm-db"}}
 			},
 			reason: pluginres.ReasonDatabaseSecretReferenced,
@@ -179,8 +184,11 @@ func TestDatabaseSecretEnvtest(t *testing.T) {
 	mm, secret := newExternalDatabase(namespace, "postgres://mm:"+password+"-1@db/mm")
 	require.NoError(t, c.Create(ctx, mm))
 
-	p := newRunnerPlugin(namespace, "trusted", mmv2alpha1.PluginDatabaseAccessAllTables)
+	p := newRunnerPlugin(namespace, "v1", "")
 	other := newRunnerPlugin(namespace, "other", "")
+	other.Spec.Runtime = mmv2alpha1.PluginRuntimeNative
+	other.Spec.Image = "mattermost/plugin-demo@sha256:" + strings.Repeat("a", 64)
+	other.Spec.PermissionsSHA256 = strings.Repeat("b", 64)
 	require.NoError(t, c.Create(ctx, p))
 	require.NoError(t, c.Create(ctx, other))
 

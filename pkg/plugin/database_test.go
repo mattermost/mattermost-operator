@@ -112,13 +112,19 @@ func TestRefusedDatabaseUse(t *testing.T) {
 			edit: func(p *mmv2alpha1.MattermostPlugin) { p.Spec.Runtime = mmv2alpha1.PluginRuntimeNative },
 		},
 		"secretRefs": {want: ReasonDatabaseSecretReferenced, edit: func(p *mmv2alpha1.MattermostPlugin) {
+			p.Spec.Runtime = mmv2alpha1.PluginRuntimeNative
 			p.Spec.SecretRefs = []corev1.LocalObjectReference{{Name: "own"}, {Name: "mm-db"}}
 		}},
 		"env": {want: ReasonDatabaseSecretReferenced, edit: func(p *mmv2alpha1.MattermostPlugin) {
+			p.Spec.Runtime = mmv2alpha1.PluginRuntimeNative
 			p.Spec.Env = []corev1.EnvVar{{Name: "A", Value: "b"}, secretEnv("DSN", "mm-db", "DB_CONNECTION_STRING")}
 		}},
 		"tls": {want: ReasonDatabaseSecretReferenced, edit: func(p *mmv2alpha1.MattermostPlugin) {
+			p.Spec.Runtime = mmv2alpha1.PluginRuntimeNative
 			p.Spec.TLS = mmv2alpha1.PluginTLSSpec{Mode: mmv2alpha1.PluginTLSModeExistingSecret, ExistingSecret: "mm-db"}
+		}},
+		"secretRefs, runner": {edit: func(p *mmv2alpha1.MattermostPlugin) {
+			p.Spec.SecretRefs = []corev1.LocalObjectReference{{Name: "mm-db"}}
 		}},
 		"other Secret": {edit: func(p *mmv2alpha1.MattermostPlugin) {
 			p.Spec.SecretRefs = []corev1.LocalObjectReference{{Name: "own"}}

@@ -28,12 +28,12 @@ const (
 // webapp asset upload). Returns nil when spec.onInstall is disabled. The Job has no TTL: the
 // controller sets OnInstallJobTTLSeconds once it has recorded the result, so that an operator that
 // was down when the Job finished still sees it.
-func BuildOnInstallJob(p *mmv2alpha1.MattermostPlugin, tlsSecretName string, db *DatabaseSecret, defaultLoaderImage, defaultRunnerImage string) *batchv1.Job {
+func BuildOnInstallJob(p *mmv2alpha1.MattermostPlugin, tlsSecretName string, db *DatabaseSecret, coreEnv []corev1.EnvVar, defaultLoaderImage, defaultRunnerImage string) *batchv1.Job {
 	if p.Spec.OnInstall == nil || !p.Spec.OnInstall.Enabled {
 		return nil
 	}
 
-	dep := BuildDeploymentWithImages(p, tlsSecretName, db, defaultLoaderImage, defaultRunnerImage)
+	dep := BuildDeploymentWithImages(p, tlsSecretName, db, coreEnv, defaultLoaderImage, defaultRunnerImage)
 	podSpec := *dep.Spec.Template.Spec.DeepCopy()
 	podSpec.RestartPolicy = corev1.RestartPolicyOnFailure
 

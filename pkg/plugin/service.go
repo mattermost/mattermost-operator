@@ -27,8 +27,8 @@ func BuildHeadlessService(p *mmv2alpha1.MattermostPlugin) *corev1.Service {
 			Ports: []corev1.ServicePort{
 				{
 					Name:       "mtls",
-					Port:       PortMTLS,
-					TargetPort: intstr.FromInt32(PortMTLS),
+					Port:       HooksPort(p),
+					TargetPort: intstr.FromInt32(HooksPort(p)),
 					Protocol:   corev1.ProtocolTCP,
 				},
 				{

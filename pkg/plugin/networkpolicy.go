@@ -38,7 +38,7 @@ func BuildNetworkPolicy(p *mmv2alpha1.MattermostPlugin) *networkingv1.NetworkPol
 
 	tcp := corev1.ProtocolTCP
 	udp := corev1.ProtocolUDP
-	mtlsPort := intstr.FromInt32(PortMTLS)
+	mtlsPort := intstr.FromInt32(HooksPort(p))
 	metricsPort := intstr.FromInt32(PortMetrics)
 	dnsPort := intstr.FromInt32(PortDNS)
 
@@ -76,6 +76,18 @@ func BuildNetworkPolicy(p *mmv2alpha1.MattermostPlugin) *networkingv1.NetworkPol
 				{Protocol: &tcp, Port: &metricsPort},
 			},
 		},
+	}
+
+	// A v1 plugin keeps the network access that it has inside Mattermost.
+	if p.IsRunner() {
+		return &networkingv1.NetworkPolicy{
+			ObjectMeta: meta,
+			Spec: networkingv1.NetworkPolicySpec{
+				PodSelector: metav1.LabelSelector{MatchLabels: SelectorLabels(p)},
+				PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeIngress},
+				Ingress:     ingressRules,
+			},
+		}
 	}
 
 	egressRules := []networkingv1.NetworkPolicyEgressRule{

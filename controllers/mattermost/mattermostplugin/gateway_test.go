@@ -118,7 +118,8 @@ func TestRevokedApprovalStopsPlugin(t *testing.T) {
 }
 
 func TestRevokedApprovalStopsRunningOnInstallJob(t *testing.T) {
-	mm := &mmv1beta.Mattermost{ObjectMeta: metav1.ObjectMeta{Name: "mm-prod", Namespace: "mattermost"}}
+	mm, dbSecret := newExternalDatabase("mattermost", "postgres://mm@db/mm")
+	mm.Name = "mm-prod"
 	p := &mmv2alpha1.MattermostPlugin{
 		ObjectMeta: metav1.ObjectMeta{Name: "github", Namespace: "mattermost", UID: "github-uid"},
 		Spec: mmv2alpha1.MattermostPluginSpec{
@@ -129,7 +130,7 @@ func TestRevokedApprovalStopsRunningOnInstallJob(t *testing.T) {
 			OnInstall:          &mmv2alpha1.PluginOnInstallSpec{Enabled: true, Revision: "r1"},
 		},
 	}
-	r, c := newFakeReconciler(t, time.Now, mm, p)
+	r, c := newFakeReconciler(t, time.Now, mm, dbSecret, p)
 	ctx := context.Background()
 	key := client.ObjectKeyFromObject(p)
 	setApproved := func(approved bool) {
@@ -248,7 +249,8 @@ func TestSecondInstallationInNamespaceIsRefused(t *testing.T) {
 }
 
 func TestFailedOnInstallJobExpires(t *testing.T) {
-	mm := &mmv1beta.Mattermost{ObjectMeta: metav1.ObjectMeta{Name: "mm-prod", Namespace: "mattermost"}}
+	mm, dbSecret := newExternalDatabase("mattermost", "postgres://mm@db/mm")
+	mm.Name = "mm-prod"
 	p := &mmv2alpha1.MattermostPlugin{
 		ObjectMeta: metav1.ObjectMeta{Name: "github", Namespace: "mattermost"},
 		Spec: mmv2alpha1.MattermostPluginSpec{
@@ -259,7 +261,7 @@ func TestFailedOnInstallJobExpires(t *testing.T) {
 			OnInstall:          &mmv2alpha1.PluginOnInstallSpec{Enabled: true},
 		},
 	}
-	r, c := newFakeReconciler(t, time.Now, mm, p)
+	r, c := newFakeReconciler(t, time.Now, mm, dbSecret, p)
 	ctx := context.Background()
 	reconcile := func() {
 		_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(p)})

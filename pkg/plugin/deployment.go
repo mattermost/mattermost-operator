@@ -6,7 +6,9 @@ package plugin
 import (
 	"cmp"
 	"fmt"
+	"slices"
 	"strconv"
+	"strings"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -40,13 +42,14 @@ func BuildServiceAccount(p *mmv2alpha1.MattermostPlugin) *corev1.ServiceAccount 
 
 // BuildDeployment builds the plugin Deployment with the default loader and runner images.
 func BuildDeployment(p *mmv2alpha1.MattermostPlugin, tlsSecretName string, db *DatabaseSecret) *appsv1.Deployment {
-	return BuildDeploymentWithImages(p, tlsSecretName, db, "", "")
+	return BuildDeploymentWithImages(p, tlsSecretName, db, nil, "", "")
 }
 
 // BuildDeploymentWithImages builds a Restricted-PodSecurity Deployment. Images set on the
 // CR win over the given defaults, and empty defaults fall back to the built-in images. db is nil
-// for a plugin without database access.
-func BuildDeploymentWithImages(p *mmv2alpha1.MattermostPlugin, tlsSecretName string, db *DatabaseSecret, defaultLoaderImage, defaultRunnerImage string) *appsv1.Deployment {
+// for a plugin without database access. coreEnv is Mattermost's own spec.mattermostEnv, which a v1
+// plugin inherits.
+func BuildDeploymentWithImages(p *mmv2alpha1.MattermostPlugin, tlsSecretName string, db *DatabaseSecret, coreEnv []corev1.EnvVar, defaultLoaderImage, defaultRunnerImage string) *appsv1.Deployment {
 	resName := mmv2alpha1.ResourceName(p.Spec.PluginID)
 	labels := ResourceLabels(p)
 	selector := SelectorLabels(p)
@@ -65,13 +68,20 @@ func BuildDeploymentWithImages(p *mmv2alpha1.MattermostPlugin, tlsSecretName str
 	gatewayHost := mmv2alpha1.CoreGatewayHost(p.Namespace)
 	gatewayURL := fmt.Sprintf("https://%s:%d", gatewayHost, gatewayPort)
 
+	// A pod that exceeds a volume's size limit is evicted, and v1 plugins have no limit today.
+	isRunner := p.IsRunner()
+	tmpLimit, bundleLimit := "128Mi", "256Mi"
+	if isRunner {
+		tmpLimit, bundleLimit = "", ""
+	}
+
 	env := []corev1.EnvVar{
 		{Name: EnvPluginMode, Value: PluginModeMTLS},
 		{Name: EnvPluginID, Value: p.Spec.PluginID},
 		{Name: EnvPluginVersion, Value: p.Spec.Version},
 		{Name: EnvPermissionsSHA256, Value: p.Spec.PermissionsSHA256},
 		{Name: EnvPluginRuntime, Value: string(p.EffectiveRuntime())},
-		{Name: EnvPluginListenAddr, Value: fmt.Sprintf(":%d", PortMTLS)},
+		{Name: EnvPluginListenAddr, Value: fmt.Sprintf(":%d", HooksPort(p))},
 		{Name: EnvPluginProbeAddr, Value: fmt.Sprintf(":%d", PortMetrics)},
 		{Name: EnvPluginGatewayURL, Value: gatewayURL},
 		{Name: EnvCoreGatewaySAN, Value: gatewayHost},
@@ -89,7 +99,7 @@ func BuildDeploymentWithImages(p *mmv2alpha1.MattermostPlugin, tlsSecretName str
 				},
 			},
 		},
-		emptyDirVolume("tmp", "128Mi"),
+		emptyDirVolume("tmp", tmpLimit),
 	}
 
 	mounts := []corev1.VolumeMount{
@@ -107,11 +117,16 @@ func BuildDeploymentWithImages(p *mmv2alpha1.MattermostPlugin, tlsSecretName str
 	var podAnnotations map[string]string
 	var initContainers []corev1.Container
 	containerImage := p.Spec.Image
-	isRunner := p.EffectiveRuntime() == mmv2alpha1.PluginRuntimeRunner
+
+	if isRunner {
+		env = append(env, corev1.EnvVar{Name: EnvPluginWorkDir, Value: MountPathRunnerWorkDir})
+		volumes = append(volumes, emptyDirVolume("workdir", ""))
+		mounts = append(mounts, corev1.VolumeMount{Name: "workdir", MountPath: MountPathRunnerWorkDir})
+	}
 
 	// The runner unpacks API.GetBundlePath() here when there is no loader-provided bundle.
 	if isRunner && p.Spec.Bundle == nil {
-		volumes = append(volumes, emptyDirVolume("bundle", "256Mi"))
+		volumes = append(volumes, emptyDirVolume("bundle", bundleLimit))
 		mounts = append(mounts, corev1.VolumeMount{
 			Name:      "bundle",
 			MountPath: MountPathBundle,
@@ -128,7 +143,7 @@ func BuildDeploymentWithImages(p *mmv2alpha1.MattermostPlugin, tlsSecretName str
 			containerImage = cmp.Or(containerImage, loaderImage)
 		}
 
-		volumes = append(volumes, emptyDirVolume(PluginBundleVolumeName, "256Mi"))
+		volumes = append(volumes, emptyDirVolume(PluginBundleVolumeName, bundleLimit))
 		mounts = append(mounts, corev1.VolumeMount{
 			Name:      PluginBundleVolumeName,
 			MountPath: MountPathPluginBundle,
@@ -140,20 +155,35 @@ func BuildDeploymentWithImages(p *mmv2alpha1.MattermostPlugin, tlsSecretName str
 				corev1.EnvVar{Name: EnvLoaderBundleDir, Value: MountPathPluginBundle},
 				corev1.EnvVar{Name: EnvPluginV1Supervise, Value: "true"},
 			)
+			// Some v1 plugins open their files as ./plugins/<id>/.
+			mounts = append(mounts, corev1.VolumeMount{
+				Name:      PluginBundleVolumeName,
+				MountPath: MountPathRunnerWorkDir + "/plugins",
+				ReadOnly:  true,
+			})
+		}
+
+		loaderEnv := []corev1.EnvVar{
+			{Name: EnvLoaderBundleURL, Value: bundle.BundleURL},
+			{Name: EnvLoaderBundleSHA256, Value: bundle.BundleSHA256},
+			{Name: EnvLoaderBundleDir, Value: MountPathPluginBundle},
+			{Name: EnvLoaderTLSCert, Value: MountPathTLS + "/tls.crt"},
+			{Name: EnvLoaderTLSKey, Value: MountPathTLS + "/tls.key"},
+			{Name: EnvLoaderTLSCA, Value: MountPathTLS + "/ca.crt"},
+		}
+		if isRunner {
+			// Agents, Boards and Legal Hold exceed the loader's default of 128 MiB. Core serves up to 256 MiB.
+			loaderEnv = append(loaderEnv,
+				corev1.EnvVar{Name: EnvLoaderMaxPacked, Value: strconv.Itoa(256 << 20)},
+				corev1.EnvVar{Name: EnvLoaderMaxUnpacked, Value: strconv.Itoa(1 << 30)},
+			)
 		}
 
 		initContainers = append(initContainers, corev1.Container{
 			Name:            LoaderInitContainerName,
 			Image:           loaderImage,
 			ImagePullPolicy: p.Spec.ImagePullPolicy,
-			Env: []corev1.EnvVar{
-				{Name: EnvLoaderBundleURL, Value: bundle.BundleURL},
-				{Name: EnvLoaderBundleSHA256, Value: bundle.BundleSHA256},
-				{Name: EnvLoaderBundleDir, Value: MountPathPluginBundle},
-				{Name: EnvLoaderTLSCert, Value: MountPathTLS + "/tls.crt"},
-				{Name: EnvLoaderTLSKey, Value: MountPathTLS + "/tls.key"},
-				{Name: EnvLoaderTLSCA, Value: MountPathTLS + "/ca.crt"},
-			},
+			Env:             loaderEnv,
 			VolumeMounts: []corev1.VolumeMount{
 				{Name: "tls", MountPath: MountPathTLS, ReadOnly: true},
 				{Name: PluginBundleVolumeName, MountPath: MountPathPluginBundle},
@@ -229,6 +259,7 @@ func BuildDeploymentWithImages(p *mmv2alpha1.MattermostPlugin, tlsSecretName str
 		EnvPluginDBAccess:    {},
 		EnvPluginSecretsDir:  {},
 		EnvPluginBundleDir:   {},
+		EnvPluginWorkDir:     {},
 	}
 	if !isRunner {
 		reserved[EnvPluginDBConnLimit] = struct{}{}
@@ -238,13 +269,16 @@ func BuildDeploymentWithImages(p *mmv2alpha1.MattermostPlugin, tlsSecretName str
 			env = append(env, e)
 		}
 	}
+	if isRunner {
+		env = append(inheritedEnv(coreEnv, env), env...)
+	}
 
 	container := corev1.Container{
 		Name:            "plugin",
 		Image:           containerImage,
 		ImagePullPolicy: p.Spec.ImagePullPolicy,
 		Ports: []corev1.ContainerPort{
-			{Name: "mtls", ContainerPort: PortMTLS, Protocol: corev1.ProtocolTCP},
+			{Name: "mtls", ContainerPort: HooksPort(p), Protocol: corev1.ProtocolTCP},
 			{Name: "metrics", ContainerPort: PortMetrics, Protocol: corev1.ProtocolTCP},
 		},
 		Env:          env,
@@ -327,15 +361,28 @@ func BuildDeploymentWithImages(p *mmv2alpha1.MattermostPlugin, tlsSecretName str
 	}
 }
 
-// emptyDirVolume returns a size-limited emptyDir volume.
-func emptyDirVolume(name, sizeLimit string) corev1.Volume {
-	limit := resource.MustParse(sizeLimit)
-	return corev1.Volume{
-		Name: name,
-		VolumeSource: corev1.VolumeSource{
-			EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: &limit},
-		},
+// inheritedEnv returns the variables from coreEnv that own does not set. Secret references stay
+// references. Database and cache settings are left out: they can contain passwords, and the runner
+// doesn't pass them to the plugin.
+func inheritedEnv(coreEnv, own []corev1.EnvVar) []corev1.EnvVar {
+	var inherited []corev1.EnvVar
+	for _, e := range coreEnv {
+		isSet := slices.ContainsFunc(own, func(o corev1.EnvVar) bool { return o.Name == e.Name })
+		if !isSet && e.Name != "MM_CONFIG" && !strings.HasPrefix(e.Name, "MM_SQLSETTINGS_") && !strings.HasPrefix(e.Name, "MM_CACHESETTINGS_") {
+			inherited = append(inherited, e)
+		}
 	}
+	return inherited
+}
+
+// emptyDirVolume returns an emptyDir volume. An empty sizeLimit means no limit.
+func emptyDirVolume(name, sizeLimit string) corev1.Volume {
+	source := &corev1.EmptyDirVolumeSource{}
+	if sizeLimit != "" {
+		limit := resource.MustParse(sizeLimit)
+		source.SizeLimit = &limit
+	}
+	return corev1.Volume{Name: name, VolumeSource: corev1.VolumeSource{EmptyDir: source}}
 }
 
 // restrictedSecurityContext satisfies the Restricted Pod Security Standard for a container.

@@ -120,10 +120,10 @@ type PluginStaticFilter struct {
 
 // PluginDatabaseSpec configures database access for a plugin.
 type PluginDatabaseSpec struct {
-	// Access selects direct database access. Empty means none. With "all_tables" the plugin
-	// connects to PostgreSQL as Mattermost does, with the installation's own database Secret, so
-	// approve it only for a plugin that you trust. "own_tables" is not supported yet: a plugin
-	// that asks for it does not run.
+	// Access selects direct database access. Empty means none, except for runtime runner, which
+	// always has "all_tables". With "all_tables" the plugin connects to PostgreSQL as Mattermost
+	// does, with the installation's own database Secret, so approve it only for a plugin that you
+	// trust. "own_tables" is not supported yet: a plugin that asks for it does not run.
 	// +optional
 	Access PluginDatabaseAccess `json:"access,omitempty"`
 
@@ -226,6 +226,7 @@ type PluginNetworkPolicySpec struct {
 	CustomPolicy *networkingv1.NetworkPolicySpec `json:"customPolicy,omitempty"`
 
 	// Egress configures allow-only egress rules for the Operator-generated default-deny NetworkPolicy.
+	// It has no effect for runtime runner, whose egress is not restricted.
 	// +optional
 	Egress *PluginEgressSpec `json:"egress,omitempty"`
 
@@ -583,8 +584,13 @@ func (p *MattermostPlugin) EffectiveRuntime() PluginRuntime {
 	return p.Spec.Runtime
 }
 
+// IsRunner reports whether the plugin is a v1 plugin that runs in its own pod.
+func (p *MattermostPlugin) IsRunner() bool {
+	return p.EffectivePlacement() == PluginPlacementRemote && p.EffectiveRuntime() == PluginRuntimeRunner
+}
+
 // RequiresDatabase reports whether the plugin gets Mattermost's database Secret and a network
-// route to the database.
+// route to the database. A v1 plugin can't declare database access, so it always gets both.
 func (p *MattermostPlugin) RequiresDatabase() bool {
-	return p.Spec.Database.Access == PluginDatabaseAccessAllTables
+	return p.IsRunner() || p.Spec.Database.Access == PluginDatabaseAccessAllTables
 }

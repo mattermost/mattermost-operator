@@ -23,9 +23,10 @@ var CiliumNetworkPolicyGVK = schema.GroupVersionKind{
 
 // BuildCiliumFQDNPolicy constructs an allow-only cilium.io/v2 CiliumNetworkPolicy enforcing
 // FQDN egress for spec.networkPolicy.egress.additionalHosts (restricted to ports 443/80 + DNS).
-// Returns nil when fqdnEngine != "cilium", existingPolicy is set, or additionalHosts is empty.
+// Returns nil when fqdnEngine != "cilium", existingPolicy is set, additionalHosts is empty, or the
+// plugin is a v1 plugin, whose egress is not restricted.
 func BuildCiliumFQDNPolicy(p *mmv2alpha1.MattermostPlugin) *unstructured.Unstructured {
-	if p.Spec.NetworkPolicy.ExistingPolicy != "" {
+	if p.IsRunner() || p.Spec.NetworkPolicy.ExistingPolicy != "" {
 		return nil
 	}
 	egress := p.Spec.NetworkPolicy.Egress

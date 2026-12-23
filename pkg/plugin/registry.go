@@ -115,6 +115,10 @@ func BuildRegistryConfigMap(mm *mmv1beta.Mattermost, plugins []mmv2alpha1.Matter
 			continue
 		}
 		placement := p.EffectivePlacement()
+		databaseAccess := p.Spec.Database.Access
+		if p.RequiresDatabase() {
+			databaseAccess = mmv2alpha1.PluginDatabaseAccessAllTables
+		}
 		runtime := p.EffectiveRuntime()
 		protocolVersion := 1
 		if runtime == mmv2alpha1.PluginRuntimeNative {
@@ -147,14 +151,14 @@ func BuildRegistryConfigMap(mm *mmv1beta.Mattermost, plugins []mmv2alpha1.Matter
 			ProtocolVersion:          protocolVersion,
 			Namespace:                p.Namespace,
 			ServiceName:              serviceName,
-			Port:                     PortMTLS,
+			Port:                     HooksPort(p),
 			Endpoints:                endpoints,
 			StaticFilters:            staticFilters,
 			ConsentApproved:          HasRecordedApproval(p),
 			Privileged:               p.Spec.Privileged || p.RequiresDatabase(),
 			PrivilegedApproved:       p.Spec.PrivilegedApproved,
 			ManagedBy:                managedBy,
-			DatabaseAccess:           string(p.Spec.Database.Access),
+			DatabaseAccess:           string(databaseAccess),
 			PermissionsSHA256:        strings.TrimSpace(p.Spec.PermissionsSHA256),
 			Scopes:                   effectiveScopes(p),
 			AllowedFilestorePrefixes: sortedUnique(p.Spec.AllowedFilestorePrefixes),

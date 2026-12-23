@@ -104,7 +104,7 @@ func CoreDatabaseSource(mm *mmv1beta.Mattermost) (DatabaseSource, error) {
 			Keys:       []string{coreDatasource, cmp.Or(db.External.ConnectionStringKey, database.DefaultConnectionStringKey)},
 		}, nil
 	default:
-		return DatabaseSource{}, DatabaseError("Mattermost %q uses the operator-managed MySQL database; a plugin with all_tables needs an external PostgreSQL database", mm.Name)
+		return DatabaseSource{}, DatabaseError("Mattermost %q uses the operator-managed MySQL database; a plugin with database access needs an external PostgreSQL database", mm.Name)
 	}
 }
 

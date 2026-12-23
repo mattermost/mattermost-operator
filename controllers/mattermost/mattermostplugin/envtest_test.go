@@ -107,7 +107,9 @@ func TestOnInstallRunsOnceAcrossRestartsEnvtest(t *testing.T) {
 	ctx := t.Context()
 	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "on-install"}}
 	require.NoError(t, k8sClient.Create(ctx, ns))
-	require.NoError(t, k8sClient.Create(ctx, &mmv1beta.Mattermost{ObjectMeta: metav1.ObjectMeta{Name: "mm", Namespace: ns.Name}}))
+	mm, dbSecret := newExternalDatabase(ns.Name, "postgres://mm@db/mm")
+	require.NoError(t, k8sClient.Create(ctx, mm))
+	require.NoError(t, k8sClient.Create(ctx, dbSecret))
 	p := &mmv2alpha1.MattermostPlugin{
 		ObjectMeta: metav1.ObjectMeta{Name: "github", Namespace: ns.Name},
 		Spec: mmv2alpha1.MattermostPluginSpec{
@@ -236,9 +238,10 @@ func TestMattermostPluginEnvtestE2E(t *testing.T) {
 			Namespace: ns.Name,
 		},
 		Spec: mmv1beta.MattermostSpec{
-			Image:    "mattermost/mattermost-enterprise-edition",
-			Version:  "10.0.0",
-			Database: mmv1beta.Database{External: &mmv1beta.ExternalDatabase{Secret: "mm-e2e-db"}},
+			Image:         "mattermost/mattermost-enterprise-edition",
+			Version:       "10.0.0",
+			Database:      mmv1beta.Database{External: &mmv1beta.ExternalDatabase{Secret: "mm-e2e-db"}},
+			MattermostEnv: []corev1.EnvVar{{Name: "MM_CLOUD_INSTALLATION_ID", Value: "e2e"}},
 		},
 	}
 	require.NoError(t, k8sClient.Create(ctx, mm))
@@ -281,9 +284,8 @@ func TestMattermostPluginEnvtestE2E(t *testing.T) {
 	assert.Equal(t, int32(0), dep.Spec.Strategy.RollingUpdate.MaxUnavailable.IntVal)
 	assert.Equal(t, int32(1), dep.Spec.Strategy.RollingUpdate.MaxSurge.IntVal)
 	c := dep.Spec.Template.Spec.Containers[0]
-	for _, e := range c.Env {
-		assert.NotEqual(t, pluginres.EnvPluginDBDSNFile, e.Name)
-	}
+	assert.Contains(t, c.Env, corev1.EnvVar{Name: "MM_CLOUD_INSTALLATION_ID", Value: "e2e"})
+	assert.Contains(t, c.Env, corev1.EnvVar{Name: pluginres.EnvPluginDBDSNFile, Value: pluginres.PrimaryDSNFile})
 	assert.Equal(t, pluginres.PortMetrics, c.ReadinessProbe.HTTPGet.Port.IntVal)
 
 	var tlsSecret corev1.Secret
@@ -299,7 +301,7 @@ func TestMattermostPluginEnvtestE2E(t *testing.T) {
 
 	var np networkingv1.NetworkPolicy
 	require.NoError(t, k8sClient.Get(ctx, resKey, &np))
-	assert.Equal(t, []networkingv1.PolicyType{networkingv1.PolicyTypeIngress, networkingv1.PolicyTypeEgress}, np.Spec.PolicyTypes)
+	assert.Equal(t, []networkingv1.PolicyType{networkingv1.PolicyTypeIngress}, np.Spec.PolicyTypes)
 
 	var regCM corev1.ConfigMap
 	expectedSvc := mmv2alpha1.ResourceName("github") + "." + ns.Name + ".svc"
@@ -583,12 +585,14 @@ func TestMattermostPluginEnvtestE2E(t *testing.T) {
 		v1LoaderEnv[e.Name] = e.Value
 	}
 	assert.Equal(t, map[string]string{
-		"PLUGIN_BUNDLE_URL":    v1BundleURL,
-		"PLUGIN_BUNDLE_SHA256": bundleSHA,
-		"PLUGIN_BUNDLE_DIR":    pluginres.MountPathPluginBundle,
-		"PLUGIN_TLS_CERT":      pluginres.MountPathTLS + "/tls.crt",
-		"PLUGIN_TLS_KEY":       pluginres.MountPathTLS + "/tls.key",
-		"PLUGIN_TLS_CA":        pluginres.MountPathTLS + "/ca.crt",
+		"PLUGIN_BUNDLE_URL":             v1BundleURL,
+		"PLUGIN_BUNDLE_SHA256":          bundleSHA,
+		"PLUGIN_BUNDLE_DIR":             pluginres.MountPathPluginBundle,
+		"PLUGIN_TLS_CERT":               pluginres.MountPathTLS + "/tls.crt",
+		"PLUGIN_TLS_KEY":                pluginres.MountPathTLS + "/tls.key",
+		"PLUGIN_TLS_CA":                 pluginres.MountPathTLS + "/ca.crt",
+		"PLUGIN_MAX_COMPRESSED_BYTES":   "268435456",
+		"PLUGIN_MAX_UNCOMPRESSED_BYTES": "1073741824",
 	}, v1LoaderEnv)
 
 	v1Main := v1Dep.Spec.Template.Spec.Containers[0]

@@ -12,6 +12,8 @@ import (
 const (
 	// PortMTLS is the single Core-facing mTLS port (Connect-go RPC + ServeHTTP/SSE/WS).
 	PortMTLS int32 = pluginv2contract.DefaultHooksPort
+	// PortRunnerMTLS replaces PortMTLS for v1 plugins, because Calls listens on 8443 itself.
+	PortRunnerMTLS int32 = 9443
 	// PortMetrics is the plaintext pod-local operational port (/livez, /readyz, /metrics).
 	PortMetrics int32 = 9090
 	// PortCoreGateway is the default Core Connect API Gateway mTLS port.
@@ -31,6 +33,7 @@ const (
 	MountPathTmp            = "/tmp"
 	MountPathBundle         = "/var/run/mattermost/bundle"
 	MountPathPluginBundle   = "/run/plugin-bundle"
+	MountPathRunnerWorkDir  = "/var/run/mattermost/work"
 	MountPathPluginRegistry = "/var/run/mattermost/plugin-registry"
 
 	PluginBundleVolumeName   = "plugin-bundle"
@@ -43,6 +46,8 @@ const (
 	EnvLoaderBundleURL    = "PLUGIN_BUNDLE_URL"
 	EnvLoaderBundleSHA256 = "PLUGIN_BUNDLE_SHA256"
 	EnvLoaderBundleDir    = "PLUGIN_BUNDLE_DIR"
+	EnvLoaderMaxPacked    = "PLUGIN_MAX_COMPRESSED_BYTES"
+	EnvLoaderMaxUnpacked  = "PLUGIN_MAX_UNCOMPRESSED_BYTES"
 	EnvLoaderTLSCert      = "PLUGIN_TLS_CERT"
 	EnvLoaderTLSKey       = "PLUGIN_TLS_KEY"
 	EnvLoaderTLSCA        = "PLUGIN_TLS_CA"
@@ -60,6 +65,7 @@ const (
 	EnvPermissionsSHA256 = pluginv2contract.EnvPermissionsSHA256
 	EnvPluginRuntime     = "MM_PLUGIN_RUNTIME"
 	EnvPluginBundleDir   = "MM_PLUGIN_BUNDLE_DIR"
+	EnvPluginWorkDir     = "MM_PLUGIN_WORK_DIR"
 	EnvPluginV1Supervise = "MM_PLUGIN_V1_SUPERVISE"
 
 	// MM_PLUGIN_MODE values matching the Core SDK's sdk.ModeLocal and sdk.ModeMTLS.
@@ -73,6 +79,14 @@ const (
 	LabelPluginID     = "mattermost.com/plugin-dns-slug"
 	LabelInstallation = "installation.mattermost.com/installation"
 )
+
+// HooksPort returns the port on which Core calls the plugin.
+func HooksPort(p *mmv2alpha1.MattermostPlugin) int32 {
+	if p.IsRunner() {
+		return PortRunnerMTLS
+	}
+	return PortMTLS
+}
 
 // SelectorLabels returns immutable pod selector labels for a MattermostPlugin.
 func SelectorLabels(p *mmv2alpha1.MattermostPlugin) map[string]string {

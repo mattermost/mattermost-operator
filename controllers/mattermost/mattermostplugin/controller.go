@@ -281,7 +281,7 @@ func (r *MattermostPluginReconciler) Reconcile(ctx context.Context, req ctrl.Req
 	}
 
 	// The OnInstall Job must succeed before the Deployment rolls.
-	installJob := pluginres.BuildOnInstallJob(p, tlsSecretName, db, r.DefaultLoaderImage, r.DefaultRunnerImage)
+	installJob := pluginres.BuildOnInstallJob(p, tlsSecretName, db, mm.Spec.MattermostEnv, r.DefaultLoaderImage, r.DefaultRunnerImage)
 	if previous := p.Status.OnInstallJobName; previous != "" && (installJob == nil || installJob.Name != previous) {
 		if err = r.expireOnInstallJob(ctx, types.NamespacedName{Name: previous, Namespace: p.Namespace}); err != nil {
 			return ctrl.Result{}, fmt.Errorf("expire previous OnInstall Job: %w", err)
@@ -303,7 +303,7 @@ func (r *MattermostPluginReconciler) Reconcile(ctx context.Context, req ctrl.Req
 		}
 	}
 
-	dep, err := r.reconcileDeployment(ctx, p, tlsSecretName, db)
+	dep, err := r.reconcileDeployment(ctx, p, tlsSecretName, db, mm.Spec.MattermostEnv)
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("reconcile Deployment: %w", err)
 	}
@@ -665,8 +665,8 @@ func (r *MattermostPluginReconciler) reconcileHeadlessService(ctx context.Contex
 	})
 }
 
-func (r *MattermostPluginReconciler) reconcileDeployment(ctx context.Context, p *mmv2alpha1.MattermostPlugin, tlsSecretName string, db *pluginres.DatabaseSecret) (*appsv1.Deployment, error) {
-	desired := pluginres.BuildDeploymentWithImages(p, tlsSecretName, db, r.DefaultLoaderImage, r.DefaultRunnerImage)
+func (r *MattermostPluginReconciler) reconcileDeployment(ctx context.Context, p *mmv2alpha1.MattermostPlugin, tlsSecretName string, db *pluginres.DatabaseSecret, coreEnv []corev1.EnvVar) (*appsv1.Deployment, error) {
+	desired := pluginres.BuildDeploymentWithImages(p, tlsSecretName, db, coreEnv, r.DefaultLoaderImage, r.DefaultRunnerImage)
 	existing := &appsv1.Deployment{}
 	err := r.Get(ctx, types.NamespacedName{Name: desired.Name, Namespace: desired.Namespace}, existing)
 	if k8sErrors.IsNotFound(err) {

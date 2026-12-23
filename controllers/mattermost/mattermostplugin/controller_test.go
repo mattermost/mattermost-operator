@@ -62,12 +62,8 @@ func newFakeReconciler(t *testing.T, clock func() time.Time, objs ...client.Obje
 
 func TestReconcileMode2PilotFullLifecycle(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
-	mm := &mmv1beta.Mattermost{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "mm-prod",
-			Namespace: "mattermost",
-		},
-	}
+	mm, dbSecret := newExternalDatabase("mattermost", "postgres://mm@db/mm")
+	mm.Name = "mm-prod"
 	pluginCR := &mmv2alpha1.MattermostPlugin{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:       "github",
@@ -88,7 +84,7 @@ func TestReconcileMode2PilotFullLifecycle(t *testing.T) {
 		},
 	}
 
-	r, c := newFakeReconciler(t, func() time.Time { return now }, mm, pluginCR)
+	r, c := newFakeReconciler(t, func() time.Time { return now }, mm, dbSecret, pluginCR)
 	req := ctrl.Request{NamespacedName: types.NamespacedName{Name: "github", Namespace: "mattermost"}}
 	ctx := context.Background()
 
@@ -149,6 +145,20 @@ func TestReconcileMode2PilotFullLifecycle(t *testing.T) {
 	assert.Equal(t, mmv2alpha1.PluginStateReady, updated.Status.State)
 	assert.Equal(t, int32(2), updated.Status.ReadyReplicas)
 
+	// A runner isn't ready while it waits for its turn, or while it restarts. Core still needs its
+	// entry, and the pod must stay.
+	require.NoError(t, c.Get(ctx, types.NamespacedName{Name: resName, Namespace: "mattermost"}, dep))
+	dep.Status.ReadyReplicas = 0
+	require.NoError(t, c.Status().Update(ctx, dep))
+	_, err = r.Reconcile(ctx, req)
+	require.NoError(t, err)
+	require.NoError(t, c.Get(ctx, types.NamespacedName{Name: resName, Namespace: "mattermost"}, dep))
+	assert.Equal(t, int32(2), *dep.Spec.Replicas)
+	entries := regCM.Data[pluginres.RegistryYAMLKey]
+	require.NoError(t, c.Get(ctx, types.NamespacedName{Name: regCM.Name, Namespace: "mattermost"}, regCM))
+	assert.Equal(t, entries, regCM.Data[pluginres.RegistryYAMLKey])
+
+	require.NoError(t, c.Get(ctx, req.NamespacedName, updated))
 	updated.Spec.Replicas = int32Ptr(1)
 	require.NoError(t, c.Update(ctx, updated))
 	_, err = r.Reconcile(ctx, req)
@@ -282,7 +292,8 @@ func completeJob(t *testing.T, c client.Client, name string) {
 }
 
 func TestPrivilegedTierBlocksUnapprovedRunner(t *testing.T) {
-	mm := &mmv1beta.Mattermost{ObjectMeta: metav1.ObjectMeta{Name: "mm-prod", Namespace: "mattermost"}}
+	mm, dbSecret := newExternalDatabase("mattermost", "postgres://mm@db/mm")
+	mm.Name = "mm-prod"
 	pluginCR := &mmv2alpha1.MattermostPlugin{
 		ObjectMeta: metav1.ObjectMeta{Name: "github", Namespace: "mattermost"},
 		Spec: mmv2alpha1.MattermostPluginSpec{
@@ -291,7 +302,7 @@ func TestPrivilegedTierBlocksUnapprovedRunner(t *testing.T) {
 			Image:         "mattermost/plugin-runner:v10.0.0",
 		},
 	}
-	r, c := newFakeReconciler(t, time.Now, mm, pluginCR)
+	r, c := newFakeReconciler(t, time.Now, mm, dbSecret, pluginCR)
 	ctx := context.Background()
 	key := types.NamespacedName{Name: "github", Namespace: "mattermost"}
 	depKey := types.NamespacedName{Name: mmv2alpha1.ResourceName("github"), Namespace: "mattermost"}
@@ -313,9 +324,8 @@ func TestPrivilegedTierBlocksUnapprovedRunner(t *testing.T) {
 
 func TestReconcileDeploymentPreservesRestartedAtAnnotation(t *testing.T) {
 	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
-	mm := &mmv1beta.Mattermost{
-		ObjectMeta: metav1.ObjectMeta{Name: "mm-prod", Namespace: "mattermost"},
-	}
+	mm, dbSecret := newExternalDatabase("mattermost", "postgres://mm@db/mm")
+	mm.Name = "mm-prod"
 	pluginCR := &mmv2alpha1.MattermostPlugin{
 		ObjectMeta: metav1.ObjectMeta{Name: "github", Namespace: "mattermost"},
 		Spec: mmv2alpha1.MattermostPluginSpec{
@@ -329,7 +339,7 @@ func TestReconcileDeploymentPreservesRestartedAtAnnotation(t *testing.T) {
 		},
 	}
 
-	r, c := newFakeReconciler(t, func() time.Time { return now }, mm, pluginCR)
+	r, c := newFakeReconciler(t, func() time.Time { return now }, mm, dbSecret, pluginCR)
 	req := ctrl.Request{NamespacedName: types.NamespacedName{Name: "github", Namespace: "mattermost"}}
 	ctx := context.Background()
 

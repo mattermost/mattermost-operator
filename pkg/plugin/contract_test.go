@@ -230,7 +230,7 @@ func TestRegistryYAMLMatchesCorePluginEntry(t *testing.T) {
 	assert.Equal(t, "runner", gotV1.Runtime)
 	assert.Equal(t, 1, gotV1.ProtocolVersion)
 	assert.Equal(t, "mattermost", gotV1.Namespace)
-	assert.Equal(t, 8443, gotV1.Port)
+	assert.Equal(t, 9443, gotV1.Port)
 	assert.Equal(t, []string{gotV1.ServiceName}, gotV1.Endpoints)
 	assert.True(t, gotV1.ConsentApproved)
 	assert.True(t, gotV1.Privileged)

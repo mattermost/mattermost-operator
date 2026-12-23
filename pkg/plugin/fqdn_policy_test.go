@@ -15,6 +15,7 @@ import (
 
 func TestBuildCiliumFQDNPolicy(t *testing.T) {
 	p := samplePlugin("github")
+	p.Spec.Runtime = mmv2alpha1.PluginRuntimeNative
 	assert.Nil(t, BuildCiliumFQDNPolicy(p))
 
 	p.Spec.NetworkPolicy.Egress = &mmv2alpha1.PluginEgressSpec{
@@ -34,6 +35,10 @@ func TestBuildCiliumFQDNPolicy(t *testing.T) {
 	toFQDNs := fqdnRule["toFQDNs"].([]interface{})
 	assert.Equal(t, map[string]interface{}{"matchName": "api.github.com"}, toFQDNs[0])
 	assert.Equal(t, map[string]interface{}{"matchPattern": "*.githubusercontent.com"}, toFQDNs[1])
+
+	p.Spec.Runtime = mmv2alpha1.PluginRuntimeRunner
+	assert.Nil(t, BuildCiliumFQDNPolicy(p), "a runner's egress is not restricted")
+	p.Spec.Runtime = mmv2alpha1.PluginRuntimeNative
 
 	// ExistingPolicy suppresses Operator-generated Cilium policy.
 	p.Spec.NetworkPolicy.ExistingPolicy = "corp-policy"

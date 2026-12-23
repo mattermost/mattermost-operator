@@ -4,6 +4,7 @@
 package plugin
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -45,6 +46,7 @@ func samplePlugin(id string) *mmv2alpha1.MattermostPlugin {
 
 func TestBuildDeploymentNoDSNByDefault(t *testing.T) {
 	p := samplePlugin("github")
+	p.Spec.Runtime = mmv2alpha1.PluginRuntimeNative
 	dep := BuildDeployment(p, mmv2alpha1.TLSSecretName("github"), nil)
 
 	require.Len(t, dep.Spec.Template.Spec.Containers, 1)
@@ -78,7 +80,7 @@ func TestBuildDeploymentNoDSNByDefault(t *testing.T) {
 	assert.Equal(t, "https://mm-core-gateway.mattermost.svc:8444", envMap[EnvPluginGatewayURL])
 	assert.Equal(t, MountPathTLS, envMap[EnvPluginTLSDir])
 	assert.NotContains(t, envMap, "MM_PLUGIN_POOL_DIVISOR")
-	assert.NotContains(t, envMap, EnvPluginDBDSNFile, "Tier 0 / Mode 2 runner must not receive DB DSN env")
+	assert.NotContains(t, envMap, EnvPluginDBDSNFile, "a native plugin without database access must not get the DSN")
 
 	for _, m := range c.VolumeMounts {
 		assert.NotEqual(t, MountPathDB, m.MountPath)
@@ -130,6 +132,7 @@ func TestBuildDeploymentWithDBAndSecretRefs(t *testing.T) {
 func TestBuildNetworkPolicyModesAndExclusions(t *testing.T) {
 	// 1. Default Tier 0 plugin: blocks :5432 and :6379, excludes Core PG/Valkey via ipBlock.except.
 	p := samplePlugin("github")
+	p.Spec.Runtime = mmv2alpha1.PluginRuntimeNative
 	p.Spec.NetworkPolicy.Egress = &mmv2alpha1.PluginEgressSpec{
 		AdditionalCIDRs:     []string{"0.0.0.0/0"},
 		BlockPrivateDefault: boolPtr(false),
@@ -198,6 +201,7 @@ func TestBuildNetworkPolicyModesAndExclusions(t *testing.T) {
 
 func TestCoreMetricsEgressIsOptIn(t *testing.T) {
 	p := samplePlugin("com.mattermost.mattermost-plugin-metrics")
+	p.Spec.Runtime = mmv2alpha1.PluginRuntimeNative
 	metricsRules := func() []networkingv1.NetworkPolicyEgressRule {
 		var rules []networkingv1.NetworkPolicyEgressRule
 		for _, rule := range BuildNetworkPolicy(p).Spec.Egress {
@@ -216,6 +220,81 @@ func TestCoreMetricsEgressIsOptIn(t *testing.T) {
 	require.Len(t, rules, 1)
 	require.Len(t, rules[0].To, 1)
 	assert.Equal(t, mmv1beta.MattermostSelectorLabels(p.Spec.MattermostRef.Name), rules[0].To[0].PodSelector.MatchLabels)
+}
+
+func TestRunnerEgressIsNotRestricted(t *testing.T) {
+	p := samplePlugin("com.mattermost.calls")
+	p.Spec.NetworkPolicy.Egress = &mmv2alpha1.PluginEgressSpec{AdditionalCIDRs: []string{"192.0.2.0/24"}}
+	np := BuildNetworkPolicy(p)
+	assert.Equal(t, []networkingv1.PolicyType{networkingv1.PolicyTypeIngress}, np.Spec.PolicyTypes)
+	assert.Empty(t, np.Spec.Egress)
+
+	require.Len(t, np.Spec.Ingress, 2)
+	hooks := np.Spec.Ingress[0]
+	require.Len(t, hooks.From, 1)
+	assert.Equal(t, mmv1beta.MattermostSelectorLabels(p.Spec.MattermostRef.Name), hooks.From[0].PodSelector.MatchLabels)
+}
+
+func TestHooksPortAndDatabaseAccessByRuntime(t *testing.T) {
+	for runtime, want := range map[mmv2alpha1.PluginRuntime]int32{
+		mmv2alpha1.PluginRuntimeRunner: 9443, // Calls listens on 8443.
+		mmv2alpha1.PluginRuntimeNative: 8443,
+	} {
+		p := samplePlugin("com.mattermost.calls")
+		p.Spec.Runtime = runtime
+
+		c := BuildDeployment(p, "tls", nil).Spec.Template.Spec.Containers[0]
+		assert.Contains(t, c.Env, corev1.EnvVar{Name: "MM_PLUGIN_LISTEN_ADDR", Value: fmt.Sprintf(":%d", want)})
+		assert.Equal(t, want, c.Ports[0].ContainerPort)
+		svcPort := BuildHeadlessService(p).Spec.Ports[0]
+		assert.Equal(t, want, svcPort.Port)
+		assert.Equal(t, want, svcPort.TargetPort.IntVal)
+		assert.Equal(t, want, BuildNetworkPolicy(p).Spec.Ingress[0].Ports[0].Port.IntVal)
+
+		cm, err := BuildRegistryConfigMap(&mmv1beta.Mattermost{}, []mmv2alpha1.MattermostPlugin{*p})
+		require.NoError(t, err)
+		var doc RegistryDocument
+		require.NoError(t, yaml.Unmarshal([]byte(cm.Data[RegistryYAMLKey]), &doc))
+		assert.Equal(t, want, doc.Plugins[0].Port)
+		isRunner := runtime == mmv2alpha1.PluginRuntimeRunner
+		assert.Equal(t, isRunner, doc.Plugins[0].DatabaseAccess == "all_tables")
+		assert.Equal(t, isRunner, doc.Plugins[0].Privileged)
+	}
+}
+
+func TestRunnerInheritsMattermostEnv(t *testing.T) {
+	authKey := secretEnv("MM_CALLS_RTCD_AUTH_KEY", "calls", "auth-key")
+	coreEnv := []corev1.EnvVar{
+		authKey,
+		{Name: "MM_CALLS_RTCD_URL", Value: "ws://rtcd:8045"},
+		{Name: "MM_CLOUD_INSTALLATION_ID", Value: "from-mattermost"},
+		{Name: "MM_CONFIG", Value: "postgres://mm:pw@db/mm"},
+		{Name: "MM_SQLSETTINGS_DATASOURCE", Value: "postgres://mm:pw@db/mm"},
+		{Name: "MM_CACHESETTINGS_REDISPASSWORD", Value: "pw"},
+		{Name: EnvPluginID, Value: "other"},
+	}
+	p := samplePlugin("com.mattermost.calls")
+	p.Spec.Env = []corev1.EnvVar{{Name: "MM_CLOUD_INSTALLATION_ID", Value: "from-plugin"}}
+	env := func() map[string]corev1.EnvVar {
+		got := map[string]corev1.EnvVar{}
+		for _, e := range BuildDeploymentWithImages(p, "tls", nil, coreEnv, "", "").Spec.Template.Spec.Containers[0].Env {
+			assert.NotContains(t, got, e.Name, "duplicate variable")
+			got[e.Name] = e
+		}
+		return got
+	}
+
+	got := env()
+	assert.Equal(t, authKey, got["MM_CALLS_RTCD_AUTH_KEY"], "a Secret reference must stay a reference")
+	assert.Equal(t, "ws://rtcd:8045", got["MM_CALLS_RTCD_URL"].Value)
+	assert.Equal(t, "from-plugin", got["MM_CLOUD_INSTALLATION_ID"].Value)
+	assert.Equal(t, "com.mattermost.calls", got[EnvPluginID].Value)
+	for _, name := range []string{"MM_CONFIG", "MM_SQLSETTINGS_DATASOURCE", "MM_CACHESETTINGS_REDISPASSWORD"} {
+		assert.NotContains(t, got, name)
+	}
+
+	p.Spec.Runtime = mmv2alpha1.PluginRuntimeNative
+	assert.NotContains(t, env(), "MM_CALLS_RTCD_URL")
 }
 
 func TestBuildPodDisruptionBudget(t *testing.T) {
@@ -310,7 +389,7 @@ func TestBuildPluginDeploymentWithBundleLoader(t *testing.T) {
 	}
 
 	tlsSecret := mmv2alpha1.TLSSecretName(p.Spec.PluginID)
-	dep := BuildDeploymentWithImages(p, tlsSecret, nil, "registry.example.com/plugin-v2-loader:v2.1.0", "")
+	dep := BuildDeploymentWithImages(p, tlsSecret, nil, nil, "registry.example.com/plugin-v2-loader:v2.1.0", "")
 
 	podSpec := dep.Spec.Template.Spec
 	require.NotNil(t, podSpec.AutomountServiceAccountToken)
@@ -378,7 +457,7 @@ func TestBuildPluginDeploymentWithBundleLoader(t *testing.T) {
 
 	// The CR's loaderImage wins over the configured default.
 	p.Spec.Bundle.LoaderImage = "custom.registry.io/my-loader:v9"
-	depOverride := BuildDeploymentWithImages(p, tlsSecret, nil, "registry.example.com/plugin-v2-loader:v2.1.0", "")
+	depOverride := BuildDeploymentWithImages(p, tlsSecret, nil, nil, "registry.example.com/plugin-v2-loader:v2.1.0", "")
 	assert.Equal(t, "custom.registry.io/my-loader:v9", depOverride.Spec.Template.Spec.InitContainers[0].Image)
 
 	// Native v2 bundle plugin must NOT set MM_PLUGIN_V1_SUPERVISE.
@@ -406,6 +485,7 @@ func TestBuildPluginDeploymentV1RunnerBundle(t *testing.T) {
 		p,
 		tlsSecret,
 		nil,
+		nil,
 		"registry.example.com/plugin-v2-loader:v2.1.0",
 		"registry.example.com/plugin-runner:v10.5.0",
 	)
@@ -415,7 +495,7 @@ func TestBuildPluginDeploymentV1RunnerBundle(t *testing.T) {
 	assert.False(t, *podSpec.AutomountServiceAccountToken)
 	assert.True(t, *podSpec.SecurityContext.RunAsNonRoot)
 
-	// InitContainer must be plugin-v2-loader with the exact 6 PLUGIN_* env vars.
+	// InitContainer must be plugin-v2-loader with exactly these PLUGIN_* env vars.
 	require.Len(t, podSpec.InitContainers, 1)
 	initC := podSpec.InitContainers[0]
 	assert.Equal(t, LoaderInitContainerName, initC.Name)
@@ -428,12 +508,14 @@ func TestBuildPluginDeploymentV1RunnerBundle(t *testing.T) {
 		initEnv[e.Name] = e.Value
 	}
 	assert.Equal(t, map[string]string{
-		"PLUGIN_BUNDLE_URL":    bundleURL,
-		"PLUGIN_BUNDLE_SHA256": bundleSHA,
-		"PLUGIN_BUNDLE_DIR":    MountPathPluginBundle,
-		"PLUGIN_TLS_CERT":      MountPathTLS + "/tls.crt",
-		"PLUGIN_TLS_KEY":       MountPathTLS + "/tls.key",
-		"PLUGIN_TLS_CA":        MountPathTLS + "/ca.crt",
+		"PLUGIN_BUNDLE_URL":             bundleURL,
+		"PLUGIN_BUNDLE_SHA256":          bundleSHA,
+		"PLUGIN_BUNDLE_DIR":             MountPathPluginBundle,
+		"PLUGIN_TLS_CERT":               MountPathTLS + "/tls.crt",
+		"PLUGIN_TLS_KEY":                MountPathTLS + "/tls.key",
+		"PLUGIN_TLS_CA":                 MountPathTLS + "/ca.crt",
+		"PLUGIN_MAX_COMPRESSED_BYTES":   "268435456",
+		"PLUGIN_MAX_UNCOMPRESSED_BYTES": "1073741824",
 	}, initEnv)
 
 	// Main container must run plugin-runner pointed at /run/plugin-bundle with MM_PLUGIN_V1_SUPERVISE=true.
@@ -459,7 +541,16 @@ func TestBuildPluginDeploymentV1RunnerBundle(t *testing.T) {
 	}
 	assert.True(t, foundMainBundleMount, "plugin-runner main container must mount /run/plugin-bundle read-only")
 
+	assert.Equal(t, "/var/run/mattermost/work", mainEnv["MM_PLUGIN_WORK_DIR"])
+	assert.Contains(t, mainC.VolumeMounts, corev1.VolumeMount{Name: "workdir", MountPath: "/var/run/mattermost/work"})
+	assert.Contains(t, mainC.VolumeMounts, corev1.VolumeMount{Name: PluginBundleVolumeName, MountPath: "/var/run/mattermost/work/plugins", ReadOnly: true})
+	for _, v := range podSpec.Volumes {
+		if v.EmptyDir != nil {
+			assert.Nil(t, v.EmptyDir.SizeLimit, v.Name)
+		}
+	}
+
 	// DefaultRunnerImage is used when no default is configured.
-	depDefault := BuildDeploymentWithImages(p, tlsSecret, nil, "registry.example.com/plugin-v2-loader:v2.1.0", "")
+	depDefault := BuildDeploymentWithImages(p, tlsSecret, nil, nil, "registry.example.com/plugin-v2-loader:v2.1.0", "")
 	assert.Equal(t, mmv2alpha1.DefaultRunnerImage, depDefault.Spec.Template.Spec.Containers[0].Image)
 }

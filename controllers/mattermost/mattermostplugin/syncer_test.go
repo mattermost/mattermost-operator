@@ -513,7 +513,9 @@ func TestAllTablesApprovalEnforcement(t *testing.T) {
 func TestDesiredStateSyncerV1AndV2RuntimeRouting(t *testing.T) {
 	scheme := newTestScheme(t)
 	mm, caSecret, caBundle := setupSyncerTestFixtures(t)
-	k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&mmv2alpha1.MattermostPlugin{}).WithObjects(mm, caSecret).Build()
+	external, dbSecret := newExternalDatabase(mm.Namespace, "postgres://mm@db/mm")
+	mm.Spec = external.Spec
+	k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&mmv2alpha1.MattermostPlugin{}).WithObjects(mm, caSecret, dbSecret).Build()
 
 	sha := strings.Repeat("c", 64)
 	srv := newMockMTLSCoreServer(t, caBundle, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
