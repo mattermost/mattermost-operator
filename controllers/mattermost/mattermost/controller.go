@@ -20,10 +20,14 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	policyv1 "k8s.io/api/policy/v1"
 	k8sErrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
 
@@ -66,10 +70,33 @@ func (r *MattermostReconciler) SetupWithManager(mgr ctrl.Manager, maxConcurrency
 		Owns(&networkingv1.Ingress{}).
 		Owns(&appsv1.Deployment{}).
 		Owns(&batchv1.Job{}).
+		Owns(&policyv1.PodDisruptionBudget{}).
+		// Owns only covers PDBs created by the operator. PDBs from other owners decide
+		// whether the operator creates its own, so watch those too, ignoring status updates.
+		Watches(
+			&policyv1.PodDisruptionBudget{},
+			handler.EnqueueRequestsFromMapFunc(r.mattermostsInNamespace),
+			builder.WithPredicates(predicate.GenerationChangedPredicate{}),
+		).
 		WithOptions(controller.Options{
 			MaxConcurrentReconciles: maxConcurrency,
 		}).
 		Complete(r)
+}
+
+// mattermostsInNamespace returns a reconcile request for each Mattermost in the object's namespace.
+func (r *MattermostReconciler) mattermostsInNamespace(ctx context.Context, obj client.Object) []reconcile.Request {
+	var mattermosts mmv1beta.MattermostList
+	if err := r.Client.List(ctx, &mattermosts, client.InNamespace(obj.GetNamespace())); err != nil {
+		r.Log.Error(err, "Failed to list Mattermosts for PodDisruptionBudget event", "namespace", obj.GetNamespace())
+		return nil
+	}
+
+	requests := make([]reconcile.Request, 0, len(mattermosts.Items))
+	for i := range mattermosts.Items {
+		requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(&mattermosts.Items[i])})
+	}
+	return requests
 }
 
 // Reconcile reads the state of the cluster for a Mattermost object and

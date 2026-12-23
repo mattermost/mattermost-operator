@@ -15,9 +15,11 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	policyv1 "k8s.io/api/policy/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	k8sErrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/types"
 	k8sClient "sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -61,7 +63,101 @@ func (r *MattermostReconciler) checkMattermost(
 		}
 	}
 
-	return r.checkMattermostDeployment(mattermost, dbInfo, fsConfig, status, reqLogger)
+	recStatus, deploymentErr := r.checkMattermostDeployment(mattermost, dbInfo, fsConfig, status, reqLogger)
+
+	// Runs after the Deployment check because it reads the live pod labels, and even if that
+	// check failed, so a stuck rollout does not leave overlapping PDBs blocking node drains.
+	pdbErr := r.checkMattermostPodDisruptionBudget(mattermost, reqLogger)
+	if deploymentErr != nil {
+		if pdbErr != nil {
+			reqLogger.Error(pdbErr, "Failed to check PodDisruptionBudget")
+		}
+		return recStatus, deploymentErr
+	}
+	if pdbErr != nil {
+		return reconcileStatus{}, pdbErr
+	}
+
+	return recStatus, nil
+}
+
+func (r *MattermostReconciler) checkMattermostPodDisruptionBudget(
+	mattermost *mmv1beta.Mattermost,
+	reqLogger logr.Logger,
+) error {
+	desired := mattermostApp.GeneratePodDisruptionBudgetV1Beta(mattermost)
+	if desired != nil {
+		overlapping, err := r.findOverlappingPodDisruptionBudget(mattermost)
+		if err != nil {
+			return errors.Wrap(err, "failed to check for overlapping PodDisruptionBudgets")
+		}
+		// Kubernetes refuses to evict pods selected by more than one PDB, which blocks node drains.
+		if overlapping != "" {
+			reqLogger.Info("Not managing a PodDisruptionBudget; another one already selects this workload", "existingPDB", overlapping)
+			desired = nil
+		}
+	}
+	key := types.NamespacedName{Name: mattermost.Name, Namespace: mattermost.Namespace}
+
+	current := &policyv1.PodDisruptionBudget{}
+	err := r.Client.Get(context.TODO(), key, current)
+	if err != nil {
+		if !k8sErrors.IsNotFound(err) {
+			return errors.Wrap(err, "failed to check existing PodDisruptionBudget")
+		}
+		if desired == nil {
+			return nil
+		}
+		return r.Resources.Create(mattermost, desired, reqLogger)
+	}
+
+	if !metav1.IsControlledBy(current, mattermost) {
+		reqLogger.Error(nil, "Skipping PodDisruptionBudget not controlled by this Mattermost", "name", key.Name)
+		return nil
+	}
+
+	if desired == nil {
+		reqLogger.Info("Deleting PodDisruptionBudget")
+		// Fail if the object was replaced or changed owner since the ownership check.
+		return k8sClient.IgnoreNotFound(r.Client.Delete(context.TODO(), current, k8sClient.Preconditions{
+			UID:             &current.UID,
+			ResourceVersion: &current.ResourceVersion,
+		}))
+	}
+
+	return r.Resources.Update(mattermost, current, desired, reqLogger)
+}
+
+// findOverlappingPodDisruptionBudget returns the name of a PodDisruptionBudget not controlled
+// by this Mattermost that selects its pods, or an empty string if there is none.
+func (r *MattermostReconciler) findOverlappingPodDisruptionBudget(mattermost *mmv1beta.Mattermost) (string, error) {
+	// The live Deployment includes resource patches, and keeps its old labels while an
+	// update job holds back an upgrade.
+	deployment := &appsv1.Deployment{}
+	if err := r.Client.Get(context.TODO(), k8sClient.ObjectKeyFromObject(mattermost), deployment); err != nil {
+		return "", errors.Wrap(err, "failed to get mattermost deployment")
+	}
+	podLabels := labels.Set(deployment.Spec.Template.Labels)
+
+	pdbList := &policyv1.PodDisruptionBudgetList{}
+	if err := r.Client.List(context.TODO(), pdbList, k8sClient.InNamespace(mattermost.Namespace)); err != nil {
+		return "", errors.Wrap(err, "failed to list PodDisruptionBudgets")
+	}
+
+	for i := range pdbList.Items {
+		pdb := &pdbList.Items[i]
+		if metav1.IsControlledBy(pdb, mattermost) {
+			continue
+		}
+		selector, err := metav1.LabelSelectorAsSelector(pdb.Spec.Selector)
+		if err != nil {
+			continue
+		}
+		if selector.Matches(podLabels) {
+			return pdb.Name, nil
+		}
+	}
+	return "", nil
 }
 
 func (r *MattermostReconciler) checkLicence(mattermost *mmv1beta.Mattermost) error {

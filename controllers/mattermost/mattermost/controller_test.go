@@ -20,8 +20,11 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/net/context"
 	networkingv1 "k8s.io/api/networking/v1"
+	policyv1 "k8s.io/api/policy/v1"
+	k8sErrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -664,4 +667,49 @@ func prepareSchema(t *testing.T, scheme *runtime.Scheme) *runtime.Scheme {
 	require.NoError(t, err)
 
 	return scheme
+}
+
+func TestReconcileRejectsPodDisruptionBudgetWithBothBounds(t *testing.T) {
+	logger, _, _ := setupTestDeps(t)
+
+	replicas := int32(3)
+	minAvailable := intstr.FromInt32(1)
+	maxUnavailable := intstr.FromInt32(1)
+	mm := &mmv1beta.Mattermost{
+		ObjectMeta: metav1.ObjectMeta{Name: "mattermost", Namespace: "tenant", UID: types.UID("uid-mm")},
+		Spec: mmv1beta.MattermostSpec{
+			Replicas:    &replicas,
+			Image:       "mattermost/mattermost-enterprise-edition",
+			Version:     operatortest.LatestStableMattermostVersion,
+			IngressName: "foo.mattermost.dev",
+			PodDisruptionBudget: &mmv1beta.PodDisruptionBudget{
+				MinAvailable:   &minAvailable,
+				MaxUnavailable: &maxUnavailable,
+			},
+		},
+	}
+	mmKey := types.NamespacedName{Name: mm.Name, Namespace: mm.Namespace}
+
+	s := prepareSchema(t, scheme.Scheme)
+	c := fake.NewClientBuilder().WithScheme(s).WithStatusSubresource(&mmv1beta.Mattermost{}).Build()
+	r := &MattermostReconciler{
+		Client:             c,
+		NonCachedAPIReader: c,
+		Scheme:             s,
+		Log:                logger,
+		MaxReconciling:     5,
+		Resources:          resources.NewResourceHelper(c, s),
+	}
+	require.NoError(t, c.Create(context.TODO(), mm))
+
+	_, err := r.Reconcile(context.Background(), reconcile.Request{NamespacedName: mmKey})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "minAvailable and maxUnavailable are mutually exclusive")
+
+	fetched := &mmv1beta.Mattermost{}
+	require.NoError(t, c.Get(context.TODO(), mmKey, fetched))
+	assert.Contains(t, fetched.Status.Error, "minAvailable and maxUnavailable are mutually exclusive")
+
+	err = c.Get(context.TODO(), mmKey, &policyv1.PodDisruptionBudget{})
+	assert.True(t, k8sErrors.IsNotFound(err), "PodDisruptionBudget must not be created")
 }

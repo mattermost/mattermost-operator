@@ -15,6 +15,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	policyv1 "k8s.io/api/policy/v1"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -474,17 +475,18 @@ func GenerateDeploymentV1Beta(mattermost *mmv1beta.Mattermost, db DatabaseConfig
 					Annotations: podAnnotations,
 				},
 				Spec: corev1.PodSpec{
-					ServiceAccountName: serviceAccountName,
-					InitContainers:     initContainers,
-					Containers:         containers,
-					ImagePullSecrets:   mattermost.Spec.ImagePullSecrets,
-					Volumes:            volumes,
-					DNSConfig:          mattermost.Spec.DNSConfig,
-					DNSPolicy:          mattermost.Spec.DNSPolicy,
-					Affinity:           mattermost.Spec.Scheduling.Affinity,
-					NodeSelector:       mattermost.Spec.Scheduling.NodeSelector,
-					Tolerations:        mattermost.Spec.Scheduling.Tolerations,
-					SecurityContext:    podSecurityContext,
+					ServiceAccountName:        serviceAccountName,
+					InitContainers:            initContainers,
+					Containers:                containers,
+					ImagePullSecrets:          mattermost.Spec.ImagePullSecrets,
+					Volumes:                   volumes,
+					DNSConfig:                 mattermost.Spec.DNSConfig,
+					DNSPolicy:                 mattermost.Spec.DNSPolicy,
+					Affinity:                  mattermost.Spec.Scheduling.Affinity,
+					NodeSelector:              mattermost.Spec.Scheduling.NodeSelector,
+					Tolerations:               mattermost.Spec.Scheduling.Tolerations,
+					TopologySpreadConstraints: topologySpreadConstraintsV1Beta(mattermost, deploymentName),
+					SecurityContext:           podSecurityContext,
 				},
 			},
 		},
@@ -565,6 +567,64 @@ func GenerateSecretV1Beta(mattermost *mmv1beta.Mattermost, secretName string, la
 			OwnerReferences: MattermostOwnerReference(mattermost),
 		},
 		Data: values,
+	}
+}
+
+func topologySpreadConstraintsV1Beta(mattermost *mmv1beta.Mattermost, deploymentName string) []corev1.TopologySpreadConstraint {
+	if len(mattermost.Spec.Scheduling.TopologySpreadConstraints) > 0 {
+		return mattermost.Spec.Scheduling.TopologySpreadConstraints
+	}
+	if mattermost.Spec.Replicas == nil || *mattermost.Spec.Replicas <= 1 {
+		return nil
+	}
+	return []corev1.TopologySpreadConstraint{
+		{
+			MaxSkew:           1,
+			TopologyKey:       corev1.LabelHostname,
+			WhenUnsatisfiable: corev1.ScheduleAnyway,
+			LabelSelector: &metav1.LabelSelector{
+				MatchLabels: mmv1beta.MattermostSelectorLabels(deploymentName),
+			},
+		},
+	}
+}
+
+// GeneratePodDisruptionBudgetV1Beta returns the PodDisruptionBudget for Mattermost app pods,
+// or nil when replicas <= 1 or when explicitly disabled.
+func GeneratePodDisruptionBudgetV1Beta(mattermost *mmv1beta.Mattermost) *policyv1.PodDisruptionBudget {
+	if mattermost.Spec.Replicas == nil || *mattermost.Spec.Replicas <= 1 {
+		return nil
+	}
+	if mattermost.Spec.PodDisruptionBudget != nil &&
+		mattermost.Spec.PodDisruptionBudget.Enabled != nil &&
+		!*mattermost.Spec.PodDisruptionBudget.Enabled {
+		return nil
+	}
+
+	var minAvailable, maxUnavailable *intstr.IntOrString
+	if mattermost.Spec.PodDisruptionBudget != nil {
+		minAvailable = mattermost.Spec.PodDisruptionBudget.MinAvailable
+		maxUnavailable = mattermost.Spec.PodDisruptionBudget.MaxUnavailable
+	}
+	if minAvailable == nil && maxUnavailable == nil {
+		defaultMax := intstr.FromInt32(1)
+		maxUnavailable = &defaultMax
+	}
+
+	return &policyv1.PodDisruptionBudget{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:            mattermost.Name,
+			Namespace:       mattermost.Namespace,
+			Labels:          mattermost.MattermostLabels(mattermost.Name),
+			OwnerReferences: MattermostOwnerReference(mattermost),
+		},
+		Spec: policyv1.PodDisruptionBudgetSpec{
+			MinAvailable:   minAvailable,
+			MaxUnavailable: maxUnavailable,
+			Selector: &metav1.LabelSelector{
+				MatchLabels: mmv1beta.MattermostSelectorLabels(mattermost.Name),
+			},
+		},
 	}
 }
 
