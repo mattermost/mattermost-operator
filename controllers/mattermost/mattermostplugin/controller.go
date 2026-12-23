@@ -201,6 +201,13 @@ func (r *MattermostPluginReconciler) Reconcile(ctx context.Context, req ctrl.Req
 		reqLogger.Info("Rejecting closed-guard Mode 4 rollout with fewer than 2 replicas", "reason", err.Error())
 		return r.blockRollout(ctx, p, mmv2alpha1.PluginStateFailed, "ClosedGuardMinReplicas", err.Error(), ConditionPreflightFailed)
 	}
+	if err := pluginres.ValidateRegistryEntry(p); err != nil {
+		reqLogger.Info("Rejecting plugin that Core's registry would refuse", "reason", err.Error())
+		if registryErr := r.reconcileRegistryConfigMap(ctx, mm); registryErr != nil {
+			return ctrl.Result{}, fmt.Errorf("reconcile registry ConfigMap: %w", registryErr)
+		}
+		return r.blockRollout(ctx, p, mmv2alpha1.PluginStateFailed, "InvalidRegistryEntry", err.Error(), ConditionPreflightFailed)
+	}
 	r.setCondition(p, ConditionPreflightFailed, metav1.ConditionFalse, "PreflightPassed", "Preflight checks passed")
 
 	if approvalReason != "" {

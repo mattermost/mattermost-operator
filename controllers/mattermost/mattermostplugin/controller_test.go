@@ -17,6 +17,7 @@ import (
 	networkingv1 "k8s.io/api/networking/v1"
 	policyv1 "k8s.io/api/policy/v1"
 	k8sErrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -483,4 +484,21 @@ func TestReconcileDeploymentPreservesRestartedAtAnnotation(t *testing.T) {
 	require.NoError(t, c.Get(ctx, depKey, updated))
 	assert.Equal(t, restartedAt, updated.Spec.Template.Annotations["kubectl.kubernetes.io/restartedAt"])
 	assert.Equal(t, "keep-me", updated.Spec.Template.Annotations["example.com/custom"])
+}
+
+func TestInvalidRegistryEntryIsReported(t *testing.T) {
+	mm := &mmv1beta.Mattermost{ObjectMeta: metav1.ObjectMeta{Name: "mm", Namespace: "mattermost"}}
+	p := newRunnerPlugin("mattermost", "demo", "")
+	p.Spec.HookFailPolicies = map[string]string{"UserWillLogIn": "fail_closed"}
+	r, c := newFakeReconciler(t, time.Now, mm, p)
+	ctx := context.Background()
+	_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(p)})
+	require.NoError(t, err)
+
+	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(p), p))
+	cond := meta.FindStatusCondition(p.Status.Conditions, ConditionPreflightFailed)
+	require.NotNil(t, cond)
+	assert.Equal(t, "InvalidRegistryEntry", cond.Reason)
+	assert.Contains(t, cond.Message, "UserWillLogIn")
+	assert.True(t, k8sErrors.IsNotFound(c.Get(ctx, resourceKey(p), &appsv1.Deployment{})))
 }
