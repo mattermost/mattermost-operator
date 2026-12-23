@@ -117,7 +117,7 @@ func TestOnInstallRunsOnceAcrossRestartsEnvtest(t *testing.T) {
 			MattermostRef:      corev1.LocalObjectReference{Name: "mm"},
 			Image:              "mattermost/plugin-runner:v1",
 			PrivilegedApproved: true,
-			OnInstall:          &mmv2alpha1.PluginOnInstallSpec{Enabled: true},
+			OnInstall:          &mmv2alpha1.PluginOnInstallSpec{Enabled: true, Command: []string{"/migrate"}},
 		},
 	}
 	require.NoError(t, k8sClient.Create(ctx, p))

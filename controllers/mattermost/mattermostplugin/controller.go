@@ -327,8 +327,11 @@ func (r *MattermostPluginReconciler) Reconcile(ctx context.Context, req ctrl.Req
 			fmt.Sprintf("%d/%d plugin replicas ready", dep.Status.ReadyReplicas, desired))
 	} else {
 		p.Status.State = mmv2alpha1.PluginStateReconciling
-		r.setCondition(p, ConditionReady, metav1.ConditionFalse, "ReplicasNotReady",
-			fmt.Sprintf("%d/%d plugin replicas ready", dep.Status.ReadyReplicas, desired))
+		message := fmt.Sprintf("%d/%d plugin replicas ready", dep.Status.ReadyReplicas, desired)
+		if p.IsRunner() {
+			message += ". A v1 plugin is ready only after Mattermost has handed it over to its pod; the pod's log says what it waits for"
+		}
+		r.setCondition(p, ConditionReady, metav1.ConditionFalse, "ReplicasNotReady", message)
 		result.RequeueAfter = requeueNotReady
 	}
 	return result, r.Status().Update(ctx, p)

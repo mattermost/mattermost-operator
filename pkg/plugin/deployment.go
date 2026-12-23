@@ -6,6 +6,7 @@ package plugin
 import (
 	"cmp"
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -323,6 +324,13 @@ func BuildDeploymentWithImages(p *mmv2alpha1.MattermostPlugin, tlsSecretName str
 	podSecurity := restrictedPodSecurityContext()
 	podSecurity.FSGroup = podSecurity.RunAsGroup
 
+	// A runner's pod may wait for its turn forever, for example Calls without rtcd. That is not a
+	// failed rollout, and this value turns the deadline off.
+	var progressDeadline *int32
+	if isRunner {
+		progressDeadline = new(int32(math.MaxInt32))
+	}
+
 	return &appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      resName,
@@ -330,7 +338,8 @@ func BuildDeploymentWithImages(p *mmv2alpha1.MattermostPlugin, tlsSecretName str
 			Labels:    labels,
 		},
 		Spec: appsv1.DeploymentSpec{
-			Replicas: &replicas,
+			Replicas:                &replicas,
+			ProgressDeadlineSeconds: progressDeadline,
 			Selector: &metav1.LabelSelector{
 				MatchLabels: selector,
 			},

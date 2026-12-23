@@ -25,11 +25,15 @@ const (
 )
 
 // BuildOnInstallJob builds the cluster-once OnInstall Job (expand-and-contract migrations and
-// webapp asset upload). Returns nil when spec.onInstall is disabled. The Job has no TTL: the
+// webapp asset upload). Returns nil when spec.onInstall is disabled, or has no command for a v1 plugin. The Job has no TTL: the
 // controller sets OnInstallJobTTLSeconds once it has recorded the result, so that an operator that
 // was down when the Job finished still sees it.
 func BuildOnInstallJob(p *mmv2alpha1.MattermostPlugin, tlsSecretName string, db *DatabaseSecret, coreEnv []corev1.EnvVar, defaultLoaderImage, defaultRunnerImage string) *batchv1.Job {
 	if p.Spec.OnInstall == nil || !p.Spec.OnInstall.Enabled {
+		return nil
+	}
+	// The runner has no OnInstall: it would run the plugin inside the Job, which then never ends.
+	if p.IsRunner() && len(p.Spec.OnInstall.Command) == 0 {
 		return nil
 	}
 

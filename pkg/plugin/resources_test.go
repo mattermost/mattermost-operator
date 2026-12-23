@@ -5,12 +5,14 @@ package plugin
 
 import (
 	"fmt"
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	policyv1 "k8s.io/api/policy/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/yaml"
 
@@ -306,6 +308,22 @@ func TestBuildPodDisruptionBudget(t *testing.T) {
 	pdb := BuildPodDisruptionBudget(p)
 	require.NotNil(t, pdb)
 	assert.Equal(t, int32(1), pdb.Spec.MinAvailable.IntVal)
+	require.NotNil(t, pdb.Spec.UnhealthyPodEvictionPolicy)
+	assert.Equal(t, policyv1.AlwaysAllow, *pdb.Spec.UnhealthyPodEvictionPolicy, "a waiting runner must not block a drain")
+
+	p.Spec.Runtime = mmv2alpha1.PluginRuntimeNative
+	assert.Nil(t, BuildPodDisruptionBudget(p).Spec.UnhealthyPodEvictionPolicy)
+}
+
+func TestWaitingRunnerIsNotAFailedRollout(t *testing.T) {
+	p := samplePlugin("com.mattermost.calls")
+	dep := BuildDeployment(p, "tls", nil)
+	require.NotNil(t, dep.Spec.ProgressDeadlineSeconds)
+	assert.Equal(t, int32(math.MaxInt32), *dep.Spec.ProgressDeadlineSeconds)
+	assert.Nil(t, dep.Spec.Template.Spec.Containers[0].StartupProbe)
+
+	p.Spec.Runtime = mmv2alpha1.PluginRuntimeNative
+	assert.Nil(t, BuildDeployment(p, "tls", nil).Spec.ProgressDeadlineSeconds)
 }
 
 func TestBuildRegistryConfigMap(t *testing.T) {

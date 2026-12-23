@@ -258,7 +258,8 @@ type PluginAutoscalingSpec struct {
 
 // PluginOnInstallSpec configures the cluster-once OnInstall Job (expand-and-contract migrations + webapp assets).
 type PluginOnInstallSpec struct {
-	// Enabled runs a cluster-once OnInstall Job before rolling the Deployment.
+	// Enabled runs a cluster-once OnInstall Job before rolling the Deployment. For runtime runner it
+	// has no effect without a command.
 	// +optional
 	Enabled bool `json:"enabled,omitempty"`
 	// Command optionally overrides the container command for the OnInstall Job.

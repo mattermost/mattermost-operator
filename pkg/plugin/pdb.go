@@ -18,6 +18,12 @@ func BuildPodDisruptionBudget(p *mmv2alpha1.MattermostPlugin) *policyv1.PodDisru
 		return nil
 	}
 
+	// Pods that wait for their turn are not ready, and must not block a node drain.
+	var unhealthyPods *policyv1.UnhealthyPodEvictionPolicyType
+	if p.IsRunner() {
+		unhealthyPods = new(policyv1.AlwaysAllow)
+	}
+
 	minAvailable := intstr.FromInt32(1)
 	return &policyv1.PodDisruptionBudget{
 		ObjectMeta: metav1.ObjectMeta{
@@ -26,7 +32,8 @@ func BuildPodDisruptionBudget(p *mmv2alpha1.MattermostPlugin) *policyv1.PodDisru
 			Labels:    ResourceLabels(p),
 		},
 		Spec: policyv1.PodDisruptionBudgetSpec{
-			MinAvailable: &minAvailable,
+			MinAvailable:               &minAvailable,
+			UnhealthyPodEvictionPolicy: unhealthyPods,
 			Selector: &metav1.LabelSelector{
 				MatchLabels: SelectorLabels(p),
 			},

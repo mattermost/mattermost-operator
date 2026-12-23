@@ -1341,8 +1341,9 @@ spec:
                       type: string
                     type: array
                   enabled:
-                    description: Enabled runs a cluster-once OnInstall Job before
-                      rolling the Deployment.
+                    description: |-
+                      Enabled runs a cluster-once OnInstall Job before rolling the Deployment. For runtime runner it
+                      has no effect without a command.
                     type: boolean
                   revision:
                     description: Revision optionally forces a new OnInstall Job run

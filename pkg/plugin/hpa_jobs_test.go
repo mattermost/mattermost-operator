@@ -59,6 +59,12 @@ func TestBuildOnInstallAndSelfTestJobs(t *testing.T) {
 	}
 	assert.True(t, foundHookEnv)
 
+	runner := p.DeepCopy()
+	runner.Spec.Runtime = mmv2alpha1.PluginRuntimeRunner
+	assert.Nil(t, BuildOnInstallJob(runner, "tls", nil, nil, "", ""))
+	runner.Spec.OnInstall.Command = []string{"/migrate"}
+	assert.NotNil(t, BuildOnInstallJob(runner, "tls", nil, nil, "", ""))
+
 	p.Spec.NetworkPolicy.SelfTest = &mmv2alpha1.PluginNetworkPolicySelfTestSpec{
 		Enabled:        true,
 		Image:          "mattermost/netpol-probe:v1",

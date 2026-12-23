@@ -127,7 +127,7 @@ func TestRevokedApprovalStopsRunningOnInstallJob(t *testing.T) {
 			MattermostRef:      corev1.LocalObjectReference{Name: mm.Name},
 			Image:              "mattermost/plugin-runner:v10.0.0",
 			PrivilegedApproved: true,
-			OnInstall:          &mmv2alpha1.PluginOnInstallSpec{Enabled: true, Revision: "r1"},
+			OnInstall:          &mmv2alpha1.PluginOnInstallSpec{Enabled: true, Revision: "r1", Command: []string{"/migrate"}},
 		},
 	}
 	r, c := newFakeReconciler(t, time.Now, mm, dbSecret, p)
@@ -258,7 +258,7 @@ func TestFailedOnInstallJobExpires(t *testing.T) {
 			MattermostRef:      corev1.LocalObjectReference{Name: mm.Name},
 			Image:              "mattermost/plugin-runner:v10.0.0",
 			PrivilegedApproved: true,
-			OnInstall:          &mmv2alpha1.PluginOnInstallSpec{Enabled: true},
+			OnInstall:          &mmv2alpha1.PluginOnInstallSpec{Enabled: true, Command: []string{"/migrate"}},
 		},
 	}
 	r, c := newFakeReconciler(t, time.Now, mm, dbSecret, p)
