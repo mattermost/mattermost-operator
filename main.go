@@ -171,32 +171,41 @@ func main() {
 		logger.Error(err, "Unable to create controller", "controller", "Mattermost")
 		os.Exit(1)
 	}
-	pluginReconciler := mattermostplugin.NewMattermostPluginReconciler(mgr)
-	pluginReconciler.DefaultLoaderImage = config.DefaultLoaderImage
-	pluginReconciler.DefaultRunnerImage = config.DefaultRunnerImage
-	pluginReconciler.MaxConcurrentReconciles = config.MaxPluginReconcileConcurrency
-	if err = pluginReconciler.SetupWithManager(mgr); err != nil {
-		logger.Error(err, "Unable to create controller", "controller", "MattermostPlugin")
+	pluginCRDInstalled, err := mattermostplugin.CRDInstalled(mgr.GetRESTMapper())
+	if err != nil {
+		logger.Error(err, "Unable to look up the MattermostPlugin CRD")
 		os.Exit(1)
 	}
+	if !pluginCRDInstalled {
+		logger.Info("The MattermostPlugin CRD is not installed, so Plugin v2 is unavailable; install it and restart the operator to use Plugin v2")
+	} else {
+		pluginReconciler := mattermostplugin.NewMattermostPluginReconciler(mgr)
+		pluginReconciler.DefaultLoaderImage = config.DefaultLoaderImage
+		pluginReconciler.DefaultRunnerImage = config.DefaultRunnerImage
+		pluginReconciler.MaxConcurrentReconciles = config.MaxPluginReconcileConcurrency
+		if err = pluginReconciler.SetupWithManager(mgr); err != nil {
+			logger.Error(err, "Unable to create controller", "controller", "MattermostPlugin")
+			os.Exit(1)
+		}
 
-	syncerCfg := mmv2alpha1.DesiredStateSyncerConfig{
-		AllowConsoleInstalls:   config.AllowConsoleInstalls,
-		CoreDesiredStateURL:    config.CoreDesiredStateURL,
-		DefaultLoaderImage:     config.DefaultLoaderImage,
-		DefaultRunnerImage:     config.DefaultRunnerImage,
-		MaxReplicasCap:         config.MaxReplicasCap,
-		AllowedImageRegistries: config.AllowedImageRegistries,
-	}
-	syncer := mattermostplugin.NewDesiredStateSyncer(
-		mgr.GetClient(),
-		ctrl.Log.WithName("controllers").WithName("DesiredStateSyncer"),
-		syncerCfg,
-	)
-	syncer.MaxConcurrentSyncs = config.MaxPluginReconcileConcurrency
-	if err = mgr.Add(syncer); err != nil {
-		logger.Error(err, "Unable to register DesiredStateSyncer")
-		os.Exit(1)
+		syncerCfg := mmv2alpha1.DesiredStateSyncerConfig{
+			AllowConsoleInstalls:   config.AllowConsoleInstalls,
+			CoreDesiredStateURL:    config.CoreDesiredStateURL,
+			DefaultLoaderImage:     config.DefaultLoaderImage,
+			DefaultRunnerImage:     config.DefaultRunnerImage,
+			MaxReplicasCap:         config.MaxReplicasCap,
+			AllowedImageRegistries: config.AllowedImageRegistries,
+		}
+		syncer := mattermostplugin.NewDesiredStateSyncer(
+			mgr.GetClient(),
+			ctrl.Log.WithName("controllers").WithName("DesiredStateSyncer"),
+			syncerCfg,
+		)
+		syncer.MaxConcurrentSyncs = config.MaxPluginReconcileConcurrency
+		if err = mgr.Add(syncer); err != nil {
+			logger.Error(err, "Unable to register DesiredStateSyncer")
+			os.Exit(1)
+		}
 	}
 
 	// +kubebuilder:scaffold:builder

@@ -94,6 +94,32 @@ func (c *updateCounter) Update(ctx context.Context, obj client.Object, opts ...c
 	return c.Client.Update(ctx, obj, opts...)
 }
 
+func TestCRDInstalledEnvtest(t *testing.T) {
+	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
+		t.Skip("KUBEBUILDER_ASSETS not set; skipping envtest integration test")
+	}
+	bases := filepath.Join("..", "..", "..", "config", "crd", "bases")
+	testEnv := &envtest.Environment{CRDDirectoryPaths: []string{filepath.Join(bases, "installation.mattermost.com_mattermosts.yaml")}}
+	cfg, err := testEnv.Start()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, testEnv.Stop()) })
+
+	installed := func() bool {
+		c, clientErr := client.New(cfg, client.Options{Scheme: newTestScheme(t)})
+		require.NoError(t, clientErr)
+		ok, mapErr := CRDInstalled(c.RESTMapper())
+		require.NoError(t, mapErr)
+		return ok
+	}
+	assert.False(t, installed())
+
+	_, err = envtest.InstallCRDs(cfg, envtest.CRDInstallOptions{
+		Paths: []string{filepath.Join(bases, "installation.mattermost.com_mattermostplugins.yaml")},
+	})
+	require.NoError(t, err)
+	assert.True(t, installed())
+}
+
 func TestMattermostPluginEnvtestE2E(t *testing.T) {
 	ctx, k8sClient := startEnvtest(t)
 

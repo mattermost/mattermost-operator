@@ -5,6 +5,8 @@ package mattermostplugin
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +17,7 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	k8sErrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -178,4 +181,34 @@ func TestDeletedPluginLeavesRegistry(t *testing.T) {
 	assert.Empty(t, readRegistry(t, c, mm.Name))
 	otherKey := types.NamespacedName{Name: mmv2alpha1.RegistryConfigMapName(other.Name), Namespace: other.Namespace}
 	assert.True(t, k8sErrors.IsNotFound(c.Get(ctx, otherKey, &corev1.ConfigMap{})))
+}
+
+func TestInstallManifestHasPluginCRDAndRBAC(t *testing.T) {
+	root := filepath.Join("..", "..", "..")
+	raw, err := os.ReadFile(filepath.Join(root, "docs", "mattermost-operator", "mattermost-operator.yaml"))
+	require.NoError(t, err)
+	manifest := map[string][]byte{}
+	for _, doc := range strings.Split(string(raw), "\n---\n") {
+		var obj metav1.PartialObjectMetadata
+		require.NoError(t, yaml.Unmarshal([]byte(doc), &obj))
+		manifest[obj.Kind+"/"+obj.Name] = []byte(doc)
+	}
+
+	for _, crd := range []string{"mattermosts", "mattermostplugins"} {
+		want, readErr := os.ReadFile(filepath.Join(root, "config", "crd", "bases", "installation.mattermost.com_"+crd+".yaml"))
+		require.NoError(t, readErr)
+		var wantCRD, gotCRD struct {
+			Spec map[string]any `json:"spec"`
+		}
+		require.NoError(t, yaml.Unmarshal(want, &wantCRD))
+		require.NoError(t, yaml.Unmarshal(manifest["CustomResourceDefinition/"+crd+".installation.mattermost.com"], &gotCRD))
+		assert.Equal(t, wantCRD.Spec["versions"], gotCRD.Spec["versions"], "%s is out of date; run make yaml", crd)
+	}
+
+	var wantRole, gotRole rbacv1.ClusterRole
+	want, err := os.ReadFile(filepath.Join(root, "config", "rbac", "role.yaml"))
+	require.NoError(t, err)
+	require.NoError(t, yaml.Unmarshal(want, &wantRole))
+	require.NoError(t, yaml.Unmarshal(manifest["ClusterRole/"+wantRole.Name], &gotRole))
+	assert.Equal(t, wantRole.Rules, gotRole.Rules, "run make yaml")
 }

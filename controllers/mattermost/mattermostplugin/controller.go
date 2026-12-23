@@ -82,6 +82,16 @@ func (r *MattermostPluginReconciler) now() time.Time {
 	return time.Now().UTC()
 }
 
+// CRDInstalled reports whether the cluster has the MattermostPlugin CRD. A controller for a kind
+// that the cluster does not know stops the whole manager.
+func CRDInstalled(mapper meta.RESTMapper) (bool, error) {
+	_, err := mapper.RESTMapping(mmv2alpha1.GroupVersion.WithKind("MattermostPlugin").GroupKind(), mmv2alpha1.GroupVersion.Version)
+	if meta.IsNoMatchError(err) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // SetupWithManager registers the MattermostPlugin controller with the manager.
 func (r *MattermostPluginReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	concurrency := r.MaxConcurrentReconciles
