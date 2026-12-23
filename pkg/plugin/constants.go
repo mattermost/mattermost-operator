@@ -34,6 +34,9 @@ const (
 
 	PluginBundleVolumeName   = "plugin-bundle"
 	PluginRegistryVolumeName = "plugin-v2-registry"
+	// CoreGatewayTLSVolumeName and MountPathCoreGatewayTLS hold the gateway certificate in Core pods.
+	CoreGatewayTLSVolumeName = "plugin-v2-gateway-tls"
+	MountPathCoreGatewayTLS  = "/var/run/secrets/mattermost/plugin-gateway-tls"
 	LoaderInitContainerName  = "plugin-v2-loader"
 
 	EnvLoaderBundleURL    = "PLUGIN_BUNDLE_URL"

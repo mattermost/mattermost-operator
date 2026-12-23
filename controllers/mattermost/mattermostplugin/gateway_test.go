@@ -26,6 +26,7 @@ import (
 	mmv1beta "github.com/mattermost/mattermost-operator/apis/mattermost/v1beta1"
 	mmv2alpha1 "github.com/mattermost/mattermost-operator/apis/mattermost/v2alpha1"
 	pluginres "github.com/mattermost/mattermost-operator/pkg/plugin"
+	plugintls "github.com/mattermost/mattermost-operator/pkg/plugin/tls"
 )
 
 func readRegistry(t *testing.T, c client.Client, mmName string) []pluginres.RegistryEntry {
@@ -35,6 +36,27 @@ func readRegistry(t *testing.T, c client.Client, mmName string) []pluginres.Regi
 	var doc pluginres.RegistryDocument
 	require.NoError(t, yaml.Unmarshal([]byte(cm.Data[pluginres.RegistryYAMLKey]), &doc))
 	return doc.Plugins
+}
+
+func TestReconcileCoreGatewayWithoutPlugins(t *testing.T) {
+	mm := &mmv1beta.Mattermost{ObjectMeta: metav1.ObjectMeta{Name: "mm-prod", Namespace: "mattermost"}}
+	r, c := newFakeReconciler(t, time.Now, mm)
+	ctx := context.Background()
+
+	require.NoError(t, ReconcileCoreGateway(ctx, c, r.Scheme, mm))
+
+	secretKey := types.NamespacedName{Name: mmv2alpha1.CoreGatewayTLSSecretName(mm.Name), Namespace: mm.Namespace}
+	secret := &corev1.Secret{}
+	require.NoError(t, c.Get(ctx, secretKey, secret))
+	for _, key := range []string{plugintls.KeyTLSCert, "tls.key", "ca.crt"} {
+		assert.NotEmpty(t, secret.Data[key], key)
+	}
+	assert.Empty(t, readRegistry(t, c, mm.Name))
+
+	cert := secret.Data[plugintls.KeyTLSCert]
+	require.NoError(t, ReconcileCoreGateway(ctx, c, r.Scheme, mm))
+	require.NoError(t, c.Get(ctx, secretKey, secret))
+	assert.Equal(t, cert, secret.Data[plugintls.KeyTLSCert], "a valid certificate must not be replaced")
 }
 
 func TestRevokedApprovalStopsPlugin(t *testing.T) {
@@ -148,6 +170,7 @@ func TestDeletedPluginLeavesRegistry(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, readRegistry(t, c, mm.Name), 1)
 	require.NoError(t, c.Get(ctx, req.NamespacedName, p))
+	assert.True(t, meta.IsStatusConditionFalse(p.Status.Conditions, ConditionPluginV2Enabled))
 
 	require.NoError(t, c.Delete(ctx, p))
 	_, err = r.Reconcile(ctx, req)

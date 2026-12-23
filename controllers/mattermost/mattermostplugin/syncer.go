@@ -173,6 +173,9 @@ func (s *DesiredStateSyncer) SyncAll(ctx context.Context) error {
 
 	for i := range mmList.Items {
 		mm := &mmList.Items[i]
+		if !mm.PluginV2Enabled() {
+			continue
+		}
 		sem <- struct{}{}
 		wg.Add(1)
 		go func(inst *mmv1beta.Mattermost) {

@@ -12,6 +12,7 @@ import (
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	k8sErrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -20,6 +21,20 @@ import (
 	pluginres "github.com/mattermost/mattermost-operator/pkg/plugin"
 	plugintls "github.com/mattermost/mattermost-operator/pkg/plugin/tls"
 )
+
+// ReconcileCoreGateway creates everything Core needs to start its Plugin v2 gateway: the Service,
+// the CA, the gateway certificate and the plugin registry. It does not depend on any plugin,
+// because the first plugin of a console installation arrives through the running gateway.
+func ReconcileCoreGateway(ctx context.Context, c client.Client, scheme *runtime.Scheme, mm *mmv1beta.Mattermost) error {
+	r := &MattermostPluginReconciler{Client: c, Scheme: scheme}
+	if _, err := r.reconcileCoreGateway(ctx, mm); err != nil {
+		return err
+	}
+	if err := r.reconcileRegistryConfigMap(ctx, mm); err != nil {
+		return fmt.Errorf("reconcile registry ConfigMap: %w", err)
+	}
+	return nil
+}
 
 func (r *MattermostPluginReconciler) reconcileCoreGateway(ctx context.Context, mm *mmv1beta.Mattermost) (*plugintls.CABundle, error) {
 	if err := r.reconcileCoreGatewayService(ctx, mm); err != nil {

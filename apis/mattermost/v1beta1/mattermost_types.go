@@ -133,6 +133,10 @@ type MattermostSpec struct {
 	// +optional
 	JobServer *JobServer `json:"jobServer,omitempty"`
 
+	// PluginV2 configures the Plugin v2 gateway, which plugins that run in their own pods connect to.
+	// +optional
+	PluginV2 *PluginV2 `json:"pluginV2,omitempty"`
+
 	// PodExtensions specify custom extensions for Mattermost pods.
 	// This can be used for custom readiness checks etc.
 	// These settings generally don't need to be changed.
@@ -146,6 +150,15 @@ type MattermostSpec struct {
 	//
 	// Use at your own risk when no other options are available.
 	ResourcePatch *ResourcePatch `json:"resourcePatch,omitempty"`
+}
+
+// PluginV2 configures Plugin v2 for the installation.
+type PluginV2 struct {
+	// Enabled turns on Plugin v2 in Mattermost and creates the gateway's certificate, Service and
+	// plugin registry. MattermostPlugin resources and plugins installed from the System Console
+	// need it to run in their own pods. Changing it restarts the Mattermost pods.
+	// +optional
+	Enabled bool `json:"enabled,omitempty"`
 }
 
 // ResourcePatch allows defined custom  patches to resources.

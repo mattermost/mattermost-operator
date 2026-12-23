@@ -779,6 +779,17 @@ spec:
                   - name
                   type: object
                 type: array
+              pluginV2:
+                description: PluginV2 configures the Plugin v2 gateway, which plugins
+                  that run in their own pods connect to.
+                properties:
+                  enabled:
+                    description: |-
+                      Enabled turns on Plugin v2 in Mattermost and creates the gateway's certificate, Service and
+                      plugin registry. MattermostPlugin resources and plugins installed from the System Console
+                      need it to run in their own pods. Changing it restarts the Mattermost pods.
+                    type: boolean
+                type: object
               podExtensions:
                 description: |-
                   PodExtensions specify custom extensions for Mattermost pods.

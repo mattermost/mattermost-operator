@@ -643,3 +643,24 @@ func TestDesiredStateSyncerClosesConnections(t *testing.T) {
 
 	require.NoError(t, syncer.SyncInstallation(context.Background(), mm))
 }
+
+func TestSyncAllSkipsInstallationsWithoutPluginV2(t *testing.T) {
+	mm, caSecret, caBundle := setupSyncerTestFixtures(t)
+	k8sClient := fake.NewClientBuilder().WithScheme(newTestScheme(t)).WithObjects(mm, caSecret).Build()
+	var requests atomic.Int32
+	srv := newMockMTLSCoreServer(t, caBundle, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		_ = json.NewEncoder(w).Encode(DesiredPluginsResponse{})
+	}))
+	cfg := mmv2alpha1.DesiredStateSyncerConfig{AllowConsoleInstalls: true}
+	cfg.CoreDesiredStateURL = srv.URL
+	syncer := NewDesiredStateSyncer(k8sClient, logr.Discard(), cfg)
+
+	require.NoError(t, syncer.SyncAll(context.Background()))
+	assert.Zero(t, requests.Load())
+
+	mm.Spec.PluginV2 = &mmv1beta.PluginV2{Enabled: true}
+	require.NoError(t, k8sClient.Update(context.Background(), mm))
+	require.NoError(t, syncer.SyncAll(context.Background()))
+	assert.Equal(t, int32(1), requests.Load())
+}

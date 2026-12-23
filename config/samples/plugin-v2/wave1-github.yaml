@@ -4,6 +4,7 @@ metadata:
   name: wave1-github
 spec:
   pluginID: github
+  # The Mattermost resource needs spec.pluginV2.enabled: true.
   mattermostRef:
     name: mm-example
   placement: remote

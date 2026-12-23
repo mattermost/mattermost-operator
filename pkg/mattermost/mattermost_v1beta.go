@@ -300,32 +300,9 @@ func GenerateDeploymentV1Beta(mattermost *mmv1beta.Mattermost, db DatabaseConfig
 	volumes := append([]corev1.Volume(nil), mattermost.Spec.Volumes...)
 	volumeMounts := append([]corev1.VolumeMount(nil), mattermost.Spec.VolumeMounts...)
 
-	// Auto-mount the Plugin v2 registry.yaml ConfigMap (optional so installations
-	// without MattermostPlugin CRs never block pod startup).
-	if mattermost.Name != "" {
-		isRegistryVolume := func(v corev1.Volume) bool { return v.Name == pluginres.PluginRegistryVolumeName }
-		if !slices.ContainsFunc(volumes, isRegistryVolume) {
-			optional := true
-			volumes = append(volumes, corev1.Volume{
-				Name: pluginres.PluginRegistryVolumeName,
-				VolumeSource: corev1.VolumeSource{
-					ConfigMap: &corev1.ConfigMapVolumeSource{
-						LocalObjectReference: corev1.LocalObjectReference{
-							Name: mmv2alpha1.RegistryConfigMapName(mattermost.Name),
-						},
-						Optional: &optional,
-					},
-				},
-			})
-		}
-		isRegistryMount := func(m corev1.VolumeMount) bool { return m.Name == pluginres.PluginRegistryVolumeName }
-		if !slices.ContainsFunc(volumeMounts, isRegistryMount) {
-			volumeMounts = append(volumeMounts, corev1.VolumeMount{
-				Name:      pluginres.PluginRegistryVolumeName,
-				MountPath: pluginres.MountPathPluginRegistry,
-				ReadOnly:  true,
-			})
-		}
+	pluginV2Enabled := mattermost.PluginV2Enabled()
+	if pluginV2Enabled {
+		volumes, volumeMounts = addPluginV2Volumes(mattermost, volumes, volumeMounts)
 	}
 
 	// File Store
@@ -351,6 +328,14 @@ func GenerateDeploymentV1Beta(mattermost *mmv1beta.Mattermost, db DatabaseConfig
 	}
 	if mattermost.Spec.PodExtensions.ContainerPorts != nil {
 		containerPorts = append(containerPorts, mattermost.Spec.PodExtensions.ContainerPorts...)
+	}
+
+	isGatewayPort := func(p corev1.ContainerPort) bool { return p.ContainerPort == pluginres.PortCoreGateway }
+	if pluginV2Enabled && !slices.ContainsFunc(containerPorts, isGatewayPort) {
+		containerPorts = append(containerPorts, corev1.ContainerPort{
+			ContainerPort: pluginres.PortCoreGateway,
+			Name:          "plugin-gateway",
+		})
 	}
 
 	// TODO: DB setup job is temporarily disabled as `mattermost version` command
@@ -390,11 +375,8 @@ func GenerateDeploymentV1Beta(mattermost *mmv1beta.Mattermost, db DatabaseConfig
 		})
 	}
 
-	if mattermost.Name != "" {
-		envVarGeneral = append(envVarGeneral, corev1.EnvVar{
-			Name:  "MM_PLUGINSETTINGS_PLUGINV2REGISTRYPATH",
-			Value: pluginres.MountPathPluginRegistry + "/" + pluginres.RegistryYAMLKey,
-		})
+	if pluginV2Enabled {
+		envVarGeneral = append(envVarGeneral, pluginV2EnvVars()...)
 	}
 
 	// Prepare annotations
@@ -471,6 +453,16 @@ func GenerateDeploymentV1Beta(mattermost *mmv1beta.Mattermost, db DatabaseConfig
 		command = mattermost.Spec.PodTemplate.Command
 	}
 
+	// Requests from plugins may still arrive while the endpoint is being removed.
+	var lifecycle *corev1.Lifecycle
+	if pluginV2Enabled {
+		lifecycle = &corev1.Lifecycle{
+			PreStop: &corev1.LifecycleHandler{
+				Sleep: &corev1.SleepAction{Seconds: defaultCorePreStopSec},
+			},
+		}
+	}
+
 	containers := []corev1.Container{
 		{
 			Name:                     mattermostv1alpha1.MattermostAppContainerName,
@@ -482,14 +474,10 @@ func GenerateDeploymentV1Beta(mattermost *mmv1beta.Mattermost, db DatabaseConfig
 			Ports:                    containerPorts,
 			ReadinessProbe:           readiness,
 			LivenessProbe:            liveness,
-			Lifecycle: &corev1.Lifecycle{
-				PreStop: &corev1.LifecycleHandler{
-					Sleep: &corev1.SleepAction{Seconds: defaultCorePreStopSec},
-				},
-			},
-			VolumeMounts:    volumeMounts,
-			Resources:       mattermost.Spec.Scheduling.Resources,
-			SecurityContext: containerSecurityContext,
+			Lifecycle:                lifecycle,
+			VolumeMounts:             volumeMounts,
+			Resources:                mattermost.Spec.Scheduling.Resources,
+			SecurityContext:          containerSecurityContext,
 		},
 	}
 
@@ -532,6 +520,42 @@ func GenerateDeploymentV1Beta(mattermost *mmv1beta.Mattermost, db DatabaseConfig
 				},
 			},
 		},
+	}
+}
+
+// addPluginV2Volumes mounts the plugin registry and the gateway certificate. Neither is optional,
+// because Mattermost does not start with Plugin v2 turned on and one of them missing. A volume or
+// mount from the spec with the same name wins.
+func addPluginV2Volumes(mattermost *mmv1beta.Mattermost, volumes []corev1.Volume, mounts []corev1.VolumeMount) ([]corev1.Volume, []corev1.VolumeMount) {
+	for _, v := range []struct {
+		name, mountPath string
+		source          corev1.VolumeSource
+	}{
+		{pluginres.PluginRegistryVolumeName, pluginres.MountPathPluginRegistry, corev1.VolumeSource{
+			ConfigMap: &corev1.ConfigMapVolumeSource{
+				LocalObjectReference: corev1.LocalObjectReference{Name: mmv2alpha1.RegistryConfigMapName(mattermost.Name)},
+			},
+		}},
+		{pluginres.CoreGatewayTLSVolumeName, pluginres.MountPathCoreGatewayTLS, corev1.VolumeSource{
+			Secret: &corev1.SecretVolumeSource{SecretName: mmv2alpha1.CoreGatewayTLSSecretName(mattermost.Name)},
+		}},
+	} {
+		if !slices.ContainsFunc(volumes, func(existing corev1.Volume) bool { return existing.Name == v.name }) {
+			volumes = append(volumes, corev1.Volume{Name: v.name, VolumeSource: v.source})
+		}
+		if !slices.ContainsFunc(mounts, func(existing corev1.VolumeMount) bool { return existing.Name == v.name }) {
+			mounts = append(mounts, corev1.VolumeMount{Name: v.name, MountPath: v.mountPath, ReadOnly: true})
+		}
+	}
+	return volumes, mounts
+}
+
+func pluginV2EnvVars() []corev1.EnvVar {
+	return []corev1.EnvVar{
+		{Name: "MM_PLUGINSETTINGS_ENABLEPLUGINV2", Value: "true"},
+		{Name: "MM_PLUGINSETTINGS_PLUGINV2GATEWAYLISTENADDRESS", Value: fmt.Sprintf(":%d", pluginres.PortCoreGateway)},
+		{Name: "MM_PLUGINSETTINGS_PLUGINV2GATEWAYTLSDIR", Value: pluginres.MountPathCoreGatewayTLS},
+		{Name: "MM_PLUGINSETTINGS_PLUGINV2REGISTRYPATH", Value: pluginres.MountPathPluginRegistry + "/" + pluginres.RegistryYAMLKey},
 	}
 }
 

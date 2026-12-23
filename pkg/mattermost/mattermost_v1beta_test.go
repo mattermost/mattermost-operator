@@ -1459,62 +1459,70 @@ func TestGenerateALBIngress_V1Beta_SnippetAnnotationsFiltered(t *testing.T) {
 	assert.NotContains(t, ingress.Annotations, "nginx.ingress.kubernetes.io/server-snippet")
 }
 
-func TestGenerateDeploymentV1Beta_PluginRegistryAutoMountAndPreStop(t *testing.T) {
+func TestGenerateDeploymentV1Beta_PluginV2(t *testing.T) {
 	mattermost := &mmv1beta.Mattermost{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "mm-prod",
-			Namespace: "mattermost",
-		},
-		Spec: mmv1beta.MattermostSpec{
-			Image:   "mattermost/mattermost-enterprise-edition",
-			Version: "10.0.0",
-		},
+		ObjectMeta: metav1.ObjectMeta{Name: "mm-prod", Namespace: "mattermost"},
+		Spec:       mmv1beta.MattermostSpec{Image: "mattermost/mattermost-enterprise-edition", Version: "10.0.0"},
+	}
+	generate := func() (corev1.PodSpec, *corev1.Container) {
+		dep := GenerateDeploymentV1Beta(mattermost, &UnmanagedDBConfig{}, &ExternalFileStore{}, mattermost.Name, "mm.example.com", mattermost.Name, mattermost.GetImageName())
+		require.NotNil(t, dep)
+		container := mmv1beta.GetMattermostAppContainerFromDeployment(dep)
+		require.NotNil(t, container)
+		return dep.Spec.Template.Spec, container
 	}
 
-	dep := GenerateDeploymentV1Beta(mattermost, &UnmanagedDBConfig{}, &ExternalFileStore{}, mattermost.Name, "mm.example.com", mattermost.Name, mattermost.GetImageName())
-	require.NotNil(t, dep)
-
-	var regVol *corev1.Volume
-	for i := range dep.Spec.Template.Spec.Volumes {
-		if dep.Spec.Template.Spec.Volumes[i].Name == pluginres.PluginRegistryVolumeName {
-			regVol = &dep.Spec.Template.Spec.Volumes[i]
-			break
+	t.Run("off", func(t *testing.T) {
+		pod, container := generate()
+		assert.Empty(t, pod.Volumes)
+		assert.Empty(t, container.VolumeMounts)
+		assert.Nil(t, container.Lifecycle)
+		for _, e := range container.Env {
+			assert.NotContains(t, e.Name, "PLUGINV2")
 		}
-	}
-	require.NotNil(t, regVol, "expected plugin-v2-registry volume to be auto-mounted")
-	require.NotNil(t, regVol.ConfigMap)
-	assert.Equal(t, mmv2alpha1.RegistryConfigMapName("mm-prod"), regVol.ConfigMap.Name)
-	require.NotNil(t, regVol.ConfigMap.Optional)
-	assert.True(t, *regVol.ConfigMap.Optional)
-
-	appContainer := mmv1beta.GetMattermostAppContainerFromDeployment(dep)
-	require.NotNil(t, appContainer)
-
-	var regMount *corev1.VolumeMount
-	for i := range appContainer.VolumeMounts {
-		if appContainer.VolumeMounts[i].Name == pluginres.PluginRegistryVolumeName {
-			regMount = &appContainer.VolumeMounts[i]
-			break
+		for _, p := range container.Ports {
+			assert.NotEqual(t, int32(pluginres.PortCoreGateway), p.ContainerPort)
 		}
-	}
-	require.NotNil(t, regMount, "expected plugin-v2-registry volumeMount on Core container")
-	assert.Equal(t, pluginres.MountPathPluginRegistry, regMount.MountPath)
-	assert.True(t, regMount.ReadOnly)
+	})
 
-	require.NotNil(t, appContainer.Lifecycle)
-	require.NotNil(t, appContainer.Lifecycle.PreStop)
-	require.NotNil(t, appContainer.Lifecycle.PreStop.Sleep)
-	assert.Equal(t, int64(10), appContainer.Lifecycle.PreStop.Sleep.Seconds)
+	mattermost.Spec.PluginV2 = &mmv1beta.PluginV2{Enabled: true}
 
-	// A user-supplied registry volume is not duplicated.
-	mattermost.Spec.Volumes = []corev1.Volume{{Name: pluginres.PluginRegistryVolumeName}}
-	mattermost.Spec.VolumeMounts = []corev1.VolumeMount{{Name: pluginres.PluginRegistryVolumeName, MountPath: "/custom"}}
-	depCustom := GenerateDeploymentV1Beta(mattermost, &UnmanagedDBConfig{}, &ExternalFileStore{}, mattermost.Name, "mm.example.com", mattermost.Name, mattermost.GetImageName())
-	volCount := 0
-	for _, v := range depCustom.Spec.Template.Spec.Volumes {
-		if v.Name == pluginres.PluginRegistryVolumeName {
-			volCount++
+	t.Run("on", func(t *testing.T) {
+		pod, container := generate()
+		assert.ElementsMatch(t, []corev1.Volume{
+			{Name: pluginres.PluginRegistryVolumeName, VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{
+				LocalObjectReference: corev1.LocalObjectReference{Name: mmv2alpha1.RegistryConfigMapName("mm-prod")},
+			}}},
+			{Name: pluginres.CoreGatewayTLSVolumeName, VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{
+				SecretName: mmv2alpha1.CoreGatewayTLSSecretName("mm-prod"),
+			}}},
+		}, pod.Volumes)
+		assert.ElementsMatch(t, []corev1.VolumeMount{
+			{Name: pluginres.PluginRegistryVolumeName, MountPath: pluginres.MountPathPluginRegistry, ReadOnly: true},
+			{Name: pluginres.CoreGatewayTLSVolumeName, MountPath: pluginres.MountPathCoreGatewayTLS, ReadOnly: true},
+		}, container.VolumeMounts)
+		assert.Subset(t, container.Env, []corev1.EnvVar{
+			{Name: "MM_PLUGINSETTINGS_ENABLEPLUGINV2", Value: "true"},
+			{Name: "MM_PLUGINSETTINGS_PLUGINV2GATEWAYLISTENADDRESS", Value: ":8444"},
+			{Name: "MM_PLUGINSETTINGS_PLUGINV2GATEWAYTLSDIR", Value: pluginres.MountPathCoreGatewayTLS},
+			{Name: "MM_PLUGINSETTINGS_PLUGINV2REGISTRYPATH", Value: pluginres.MountPathPluginRegistry + "/registry.yaml"},
+		})
+		assert.Contains(t, container.Ports, corev1.ContainerPort{Name: "plugin-gateway", ContainerPort: 8444})
+		require.NotNil(t, container.Lifecycle)
+		assert.Equal(t, int64(10), container.Lifecycle.PreStop.Sleep.Seconds)
+	})
+
+	t.Run("the spec's own volume and port are not duplicated", func(t *testing.T) {
+		mattermost.Spec.Volumes = []corev1.Volume{{Name: pluginres.PluginRegistryVolumeName}}
+		mattermost.Spec.PodExtensions.ContainerPorts = []corev1.ContainerPort{{Name: "mine", ContainerPort: 8444}}
+		pod, container := generate()
+		assert.Len(t, pod.Volumes, 2)
+		count := 0
+		for _, p := range container.Ports {
+			if p.ContainerPort == 8444 {
+				count++
+			}
 		}
-	}
-	assert.Equal(t, 1, volCount)
+		assert.Equal(t, 1, count)
+	})
 }

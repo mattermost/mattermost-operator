@@ -334,6 +334,7 @@ _Appears in:_
 | `deploymentTemplate` _[DeploymentTemplate](#deploymenttemplate)_ | DeploymentTemplate defines configuration for the template for Mattermost deployment. |  | Optional: \{\} <br /> |
 | `updateJob` _[UpdateJob](#updatejob)_ | UpdateJob defines configuration for the template for the update job. |  | Optional: \{\} <br /> |
 | `jobServer` _[JobServer](#jobserver)_ | JobServer defines configuration for the Mattermost job server. |  | Optional: \{\} <br /> |
+| `pluginV2` _[PluginV2](#pluginv2)_ | PluginV2 configures the Plugin v2 gateway, which plugins that run in their own pods connect to. |  | Optional: \{\} <br /> |
 | `podExtensions` _[PodExtensions](#podextensions)_ | PodExtensions specify custom extensions for Mattermost pods.<br />This can be used for custom readiness checks etc.<br />These settings generally don't need to be changed. |  | Optional: \{\} <br /> |
 | `resourcePatch` _[ResourcePatch](#resourcepatch)_ | ResourcePatch specifies JSON patches that can be applied to resources created by Mattermost Operator.<br />WARNING: ResourcePatch is highly experimental and subject to change.<br />Some patches may be impossible to perform or may impact the stability of Mattermost server.<br />Use at your own risk when no other options are available. |  |  |
 
@@ -416,6 +417,22 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `applied` _boolean_ |  |  |  |
 | `error` _string_ |  |  |  |
+
+
+#### PluginV2
+
+
+
+PluginV2 configures Plugin v2 for the installation.
+
+
+
+_Appears in:_
+- [MattermostSpec](#mattermostspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `enabled` _boolean_ | Enabled turns on Plugin v2 in Mattermost and creates the gateway's certificate, Service and<br />plugin registry. MattermostPlugin resources and plugins installed from the System Console<br />need it to run in their own pods. Changing it restarts the Mattermost pods. |  | Optional: \{\} <br /> |
 
 
 #### PodExtensions

@@ -105,6 +105,11 @@ func validateVolumes(volumes []corev1.Volume) error {
 	return nil
 }
 
+// PluginV2Enabled determines whether Plugin v2 is turned on for the installation.
+func (mm *Mattermost) PluginV2Enabled() bool {
+	return mm.Spec.PluginV2 != nil && mm.Spec.PluginV2.Enabled
+}
+
 // IngressEnabled determines whether Mattermost Ingress should be created.
 func (mm *Mattermost) IngressEnabled() bool {
 	if mm.Spec.Ingress != nil {

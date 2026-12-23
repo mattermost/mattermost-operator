@@ -619,8 +619,9 @@ func TestMattermostPluginEnvtestCore16DesiredStateAndHashMismatch(t *testing.T) 
 	mm := &mmv1beta.Mattermost{
 		ObjectMeta: metav1.ObjectMeta{Name: "mm-core16", Namespace: ns.Name},
 		Spec: mmv1beta.MattermostSpec{
-			Image:   "mattermost/mattermost-enterprise-edition",
-			Version: "10.0.0",
+			PluginV2: &mmv1beta.PluginV2{Enabled: true},
+			Image:    "mattermost/mattermost-enterprise-edition",
+			Version:  "10.0.0",
 		},
 	}
 	require.NoError(t, k8sClient.Create(ctx, mm))

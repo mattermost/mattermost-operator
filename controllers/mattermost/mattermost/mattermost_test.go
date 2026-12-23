@@ -15,6 +15,7 @@ import (
 	"github.com/mattermost/mattermost-operator/pkg/resources"
 
 	mmv1beta "github.com/mattermost/mattermost-operator/apis/mattermost/v1beta1"
+	mmv2alpha1 "github.com/mattermost/mattermost-operator/apis/mattermost/v2alpha1"
 	mattermostApp "github.com/mattermost/mattermost-operator/pkg/mattermost"
 
 	rbacv1 "k8s.io/api/rbac/v1"
@@ -1032,21 +1033,17 @@ func TestCheckMattermostExternalVolumeFileStore(t *testing.T) {
 		deployErr := reconciler.Client.Get(context.TODO(), types.NamespacedName{Name: mmName, Namespace: mmNamespace}, foundDeploy)
 		require.NoError(t, deployErr)
 		require.NotNil(t, foundDeploy)
-		require.Len(t, foundDeploy.Spec.Template.Spec.Volumes, 2)
+		require.Len(t, foundDeploy.Spec.Template.Spec.Volumes, 1)
 		require.Len(t, foundDeploy.Spec.Template.Spec.Containers, 1)
 
 		var foundDeploymentPV *corev1.Volume
-		var foundRegistryVol *corev1.Volume
 		for i := range foundDeploy.Spec.Template.Spec.Volumes {
 			v := &foundDeploy.Spec.Template.Spec.Volumes[i]
 			switch v.Name {
 			case mattermostApp.FileStoreDefaultVolumeName:
 				foundDeploymentPV = v
-			case "plugin-v2-registry":
-				foundRegistryVol = v
 			}
 		}
-		require.NotNil(t, foundRegistryVol)
 		require.NotNil(t, foundDeploymentPV)
 		assert.Equal(t, mattermostApp.FileStoreDefaultVolumeName, foundDeploymentPV.Name)
 		assert.Equal(t, mm.Spec.FileStore.ExternalVolume.VolumeClaimName, foundDeploymentPV.PersistentVolumeClaim.ClaimName)
@@ -1717,4 +1714,30 @@ func TestResourcePatchCannotTargetForeignObjects(t *testing.T) {
 
 		require.NoError(t, c.Get(context.TODO(), types.NamespacedName{Name: "nginx"}, &v1beta1.IngressClass{}))
 	})
+}
+
+func TestCheckMattermostPluginV2Gateway(t *testing.T) {
+	logger, c, reconciler := setupTestDeps(t)
+	require.NoError(t, mmv2alpha1.AddToScheme(reconciler.Scheme))
+	mm := &mmv1beta.Mattermost{
+		ObjectMeta: metav1.ObjectMeta{Name: "foo", Namespace: "default", UID: types.UID("test")},
+		Spec: mmv1beta.MattermostSpec{
+			Image:       "mattermost/mattermost-enterprise-edition",
+			Version:     operatortest.LatestStableMattermostVersion,
+			IngressName: "foo.mattermost.dev",
+		},
+	}
+	dbInfo, fileStoreInfo := fixedDBAndFileStoreInfo(t, mm)
+	secretKey := types.NamespacedName{Name: mmv2alpha1.CoreGatewayTLSSecretName(mm.Name), Namespace: mm.Namespace}
+	registryKey := types.NamespacedName{Name: mmv2alpha1.RegistryConfigMapName(mm.Name), Namespace: mm.Namespace}
+
+	_, err := reconciler.checkMattermost(mm, dbInfo, fileStoreInfo, &mmv1beta.MattermostStatus{}, logger)
+	require.NoError(t, err)
+	assert.True(t, k8sErrors.IsNotFound(c.Get(context.TODO(), secretKey, &corev1.Secret{})))
+
+	mm.Spec.PluginV2 = &mmv1beta.PluginV2{Enabled: true}
+	_, err = reconciler.checkMattermost(mm, dbInfo, fileStoreInfo, &mmv1beta.MattermostStatus{}, logger)
+	require.NoError(t, err)
+	assert.NoError(t, c.Get(context.TODO(), secretKey, &corev1.Secret{}))
+	assert.NoError(t, c.Get(context.TODO(), registryKey, &corev1.ConfigMap{}))
 }

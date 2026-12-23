@@ -45,6 +45,7 @@ const (
 	ConditionRotationStalled            = "RotationStalled"
 	ConditionTLSReady                   = "TLSReady"
 	ConditionDBReady                    = "DatabaseReady"
+	ConditionPluginV2Enabled            = "PluginV2Enabled"
 
 	defaultMaxConcurrentReconciles = 8
 	requeueNotReady                = 10 * time.Second
@@ -132,6 +133,13 @@ func (r *MattermostPluginReconciler) Reconcile(ctx context.Context, req ctrl.Req
 	p.Status.PGSlug = mmv2alpha1.PGSlug(p.Spec.PluginID)
 	p.Status.ServiceName = mmv2alpha1.ResourceName(p.Spec.PluginID)
 	p.Status.SAN = mmv2alpha1.PluginSAN(p.Spec.PluginID, p.Namespace)
+
+	if mm.PluginV2Enabled() {
+		r.setCondition(p, ConditionPluginV2Enabled, metav1.ConditionTrue, "Enabled", "Plugin v2 is turned on for the Mattermost installation")
+	} else {
+		r.setCondition(p, ConditionPluginV2Enabled, metav1.ConditionFalse, "Disabled",
+			fmt.Sprintf("Set spec.pluginV2.enabled=true on Mattermost %q; until then the plugin cannot connect to it", mm.Name))
+	}
 
 	// A missing approval stops the plugin. The other gates below leave existing replicas running.
 	approvalReason, approvalMessage := pluginres.MissingApproval(p)

@@ -9,6 +9,7 @@ import (
 	"github.com/go-logr/logr"
 	"github.com/mattermost/mattermost-operator/apis/mattermost/v1beta1"
 	mmv1beta "github.com/mattermost/mattermost-operator/apis/mattermost/v1beta1"
+	"github.com/mattermost/mattermost-operator/controllers/mattermost/mattermostplugin"
 	mattermostApp "github.com/mattermost/mattermost-operator/pkg/mattermost"
 	"github.com/pkg/errors"
 	appsv1 "k8s.io/api/apps/v1"
@@ -58,6 +59,13 @@ func (r *MattermostReconciler) checkMattermost(
 		err = r.checkMattermostIngress(mattermost, reqLogger)
 		if err != nil {
 			return reconcileStatus{}, err
+		}
+	}
+
+	if mattermost.PluginV2Enabled() {
+		err = mattermostplugin.ReconcileCoreGateway(context.TODO(), r.Client, r.Scheme, mattermost)
+		if err != nil {
+			return reconcileStatus{}, errors.Wrap(err, "failed to reconcile Plugin v2 gateway resources")
 		}
 	}
 
