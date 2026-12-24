@@ -62,6 +62,7 @@ type RegistryEntry struct {
 	DeclaredSecretKeys       []string                        `json:"declared_secret_keys,omitempty"`
 	EgressHosts              []string                        `json:"egress_hosts,omitempty"`
 	CoreMetrics              bool                            `json:"core_metrics,omitempty"`
+	MaxReplicas              int                             `json:"max_replicas,omitempty"`
 }
 
 // ValidateRegistryEntry reports whether a MattermostPlugin CR would produce a registry.yaml
@@ -176,6 +177,7 @@ func BuildRegistryConfigMap(mm *mmv1beta.Mattermost, plugins []mmv2alpha1.Matter
 			DeclaredSecretKeys:       sortedUnique(p.Spec.DeclaredSecretKeys),
 			EgressHosts:              sortedUnique(p.Spec.EgressHosts),
 			CoreMetrics:              p.Spec.CoreMetrics,
+			MaxReplicas:              maxReplicas(p),
 		})
 	}
 
@@ -206,6 +208,15 @@ func BuildRegistryConfigMap(mm *mmv1beta.Mattermost, plugins []mmv2alpha1.Matter
 			RegistryYAMLKey: string(raw),
 		},
 	}, nil
+}
+
+// maxReplicas ignores spec.maxReplicas, which has no effect on the number of pods.
+func maxReplicas(p *mmv2alpha1.MattermostPlugin) int {
+	replicas := p.EffectiveReplicas()
+	if hpa := BuildHPA(p); hpa != nil {
+		replicas = max(replicas, hpa.Spec.MaxReplicas)
+	}
+	return int(replicas)
 }
 
 func effectiveScopes(p *mmv2alpha1.MattermostPlugin) []string {

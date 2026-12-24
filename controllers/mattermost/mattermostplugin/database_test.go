@@ -47,7 +47,7 @@ func newRunnerPlugin(namespace, name string, access mmv2alpha1.PluginDatabaseAcc
 func newExternalDatabase(namespace, dsn string) (*mmv1beta.Mattermost, *corev1.Secret) {
 	return &mmv1beta.Mattermost{
 		ObjectMeta: metav1.ObjectMeta{Name: "mm", Namespace: namespace},
-		Spec:       mmv1beta.MattermostSpec{Database: mmv1beta.Database{External: &mmv1beta.ExternalDatabase{Secret: "mm-db"}}},
+		Spec:       mmv1beta.MattermostSpec{PluginV2: &mmv1beta.PluginV2{Enabled: true}, Database: mmv1beta.Database{External: &mmv1beta.ExternalDatabase{Secret: "mm-db"}}},
 	}, &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: "mm-db", Namespace: namespace},
 		Data:       map[string][]byte{"DB_CONNECTION_STRING": []byte(dsn)},

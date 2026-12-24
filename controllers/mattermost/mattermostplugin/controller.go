@@ -157,7 +157,12 @@ func (r *MattermostPluginReconciler) Reconcile(ctx context.Context, req ctrl.Req
 	}
 
 	if p.Spec.Disabled {
-		return r.reconcileDisabled(ctx, p, mm)
+		return r.reconcileDisabled(ctx, p, mm, "Disabled", "The plugin is disabled")
+	}
+	// Mattermost runs an in-process plugin itself, also without Plugin v2.
+	if !mm.PluginV2Enabled() && p.EffectivePlacement() != mmv2alpha1.PluginPlacementInProcess {
+		return r.reconcileDisabled(ctx, p, mm, "PluginV2NotEnabled",
+			fmt.Sprintf("The plugin is stopped because Plugin v2 is not enabled on Mattermost %q", mm.Name))
 	}
 
 	// A missing approval stops the plugin. The other gates below leave existing replicas running.
@@ -368,7 +373,7 @@ func (r *MattermostPluginReconciler) blockDatabase(ctx context.Context, p *mmv2a
 	return r.blockRollout(ctx, p, mmv2alpha1.PluginStateFailed, reason, msg)
 }
 
-func (r *MattermostPluginReconciler) reconcileDisabled(ctx context.Context, p *mmv2alpha1.MattermostPlugin, mm *mmv1beta.Mattermost) (ctrl.Result, error) {
+func (r *MattermostPluginReconciler) reconcileDisabled(ctx context.Context, p *mmv2alpha1.MattermostPlugin, mm *mmv1beta.Mattermost, reason, msg string) (ctrl.Result, error) {
 	if err := r.stopPlugin(ctx, p); err != nil {
 		return ctrl.Result{}, fmt.Errorf("stop disabled plugin: %w", err)
 	}
@@ -385,7 +390,7 @@ func (r *MattermostPluginReconciler) reconcileDisabled(ctx context.Context, p *m
 	p.Status.Conditions = slices.DeleteFunc(p.Status.Conditions, func(c metav1.Condition) bool {
 		return c.Type != ConditionReady && c.Type != ConditionPluginV2Enabled
 	})
-	return r.blockRollout(ctx, p, mmv2alpha1.PluginStateDisabled, "Disabled", "The plugin is disabled")
+	return r.blockRollout(ctx, p, mmv2alpha1.PluginStateDisabled, reason, msg)
 }
 
 // stopPlugin deletes everything that runs the plugin's code. The NetworkPolicy stays, because the

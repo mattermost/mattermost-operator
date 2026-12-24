@@ -93,6 +93,7 @@ func setupSyncerTestFixtures(t *testing.T) (*mmv1beta.Mattermost, *corev1.Secret
 			Name:      "mm-prod",
 			Namespace: "mattermost",
 		},
+		Spec: mmv1beta.MattermostSpec{PluginV2: &mmv1beta.PluginV2{Enabled: true}},
 	}
 	caBundle, err := plugintls.GenerateCA("mattermost-plugin-ca", time.Now().UTC(), plugintls.DefaultCAValidity)
 	require.NoError(t, err)
@@ -655,6 +656,7 @@ func TestDesiredStateSyncerClosesConnections(t *testing.T) {
 
 func TestSyncAllSkipsInstallationsWithoutPluginV2(t *testing.T) {
 	mm, caSecret, caBundle := setupSyncerTestFixtures(t)
+	mm.Spec.PluginV2 = nil
 	k8sClient := fake.NewClientBuilder().WithScheme(newTestScheme(t)).WithObjects(mm, caSecret).Build()
 	var requests atomic.Int32
 	srv := newMockMTLSCoreServer(t, caBundle, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

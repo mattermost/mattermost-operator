@@ -75,7 +75,7 @@ func TestRevokedApprovalStopsPlugin(t *testing.T) {
 		"hash changed": func(p *mmv2alpha1.MattermostPlugin) { p.Spec.PermissionsSHA256 = strings.Repeat("b", 64) },
 	} {
 		t.Run(name, func(t *testing.T) {
-			mm := &mmv1beta.Mattermost{ObjectMeta: metav1.ObjectMeta{Name: "mm-prod", Namespace: "mattermost"}}
+			mm := &mmv1beta.Mattermost{ObjectMeta: metav1.ObjectMeta{Name: "mm-prod", Namespace: "mattermost"}, Spec: mmv1beta.MattermostSpec{PluginV2: &mmv1beta.PluginV2{Enabled: true}}}
 			p := &mmv2alpha1.MattermostPlugin{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "demo", Namespace: "mattermost", UID: "demo-uid",
@@ -216,7 +216,7 @@ func TestInstallManifestHasPluginCRDAndRBAC(t *testing.T) {
 
 func TestSecondInstallationInNamespaceIsRefused(t *testing.T) {
 	first := &mmv1beta.Mattermost{ObjectMeta: metav1.ObjectMeta{Name: "mm-first", Namespace: "mattermost", UID: "first"}}
-	second := &mmv1beta.Mattermost{ObjectMeta: metav1.ObjectMeta{Name: "mm-second", Namespace: "mattermost", UID: "second"}}
+	second := &mmv1beta.Mattermost{ObjectMeta: metav1.ObjectMeta{Name: "mm-second", Namespace: "mattermost", UID: "second"}, Spec: mmv1beta.MattermostSpec{PluginV2: &mmv1beta.PluginV2{Enabled: true}}}
 	p := &mmv2alpha1.MattermostPlugin{
 		ObjectMeta: metav1.ObjectMeta{Name: "github", Namespace: "mattermost"},
 		Spec: mmv2alpha1.MattermostPluginSpec{

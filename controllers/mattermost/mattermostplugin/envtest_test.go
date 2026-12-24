@@ -238,6 +238,7 @@ func TestMattermostPluginEnvtestE2E(t *testing.T) {
 			Namespace: ns.Name,
 		},
 		Spec: mmv1beta.MattermostSpec{
+			PluginV2:      &mmv1beta.PluginV2{Enabled: true},
 			Image:         "mattermost/mattermost-enterprise-edition",
 			Version:       "10.0.0",
 			Database:      mmv1beta.Database{External: &mmv1beta.ExternalDatabase{Secret: "mm-e2e-db"}},
@@ -416,7 +417,7 @@ func TestMattermostPluginEnvtestE2E(t *testing.T) {
 	require.NoError(t, k8sClient.Create(ctx, sampleNS))
 	sampleMM := &mmv1beta.Mattermost{
 		ObjectMeta: metav1.ObjectMeta{Name: "mm-example", Namespace: sampleNS.Name},
-		Spec:       mmv1beta.MattermostSpec{Image: "mattermost/mattermost-enterprise-edition", Version: "10.0.0"},
+		Spec:       mmv1beta.MattermostSpec{PluginV2: &mmv1beta.PluginV2{Enabled: true}, Image: "mattermost/mattermost-enterprise-edition", Version: "10.0.0"},
 	}
 	require.NoError(t, k8sClient.Create(ctx, sampleMM))
 
@@ -657,8 +658,9 @@ func TestMattermostPluginEnvtestScale50CRs(t *testing.T) {
 	mm := &mmv1beta.Mattermost{
 		ObjectMeta: metav1.ObjectMeta{Name: "mm-scale", Namespace: ns.Name},
 		Spec: mmv1beta.MattermostSpec{
-			Image:   "mattermost/mattermost-enterprise-edition",
-			Version: "10.0.0",
+			PluginV2: &mmv1beta.PluginV2{Enabled: true},
+			Image:    "mattermost/mattermost-enterprise-edition",
+			Version:  "10.0.0",
 		},
 	}
 	require.NoError(t, k8sClient.Create(ctx, mm))

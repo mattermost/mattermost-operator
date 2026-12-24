@@ -171,6 +171,7 @@ func TestLeafRenewalAndDualRootCARollover(t *testing.T) {
 	currentTime := time.Now().UTC().Add(-65 * 24 * time.Hour).Truncate(time.Second)
 	mm := &mmv1beta.Mattermost{
 		ObjectMeta: metav1.ObjectMeta{Name: "mm-prod", Namespace: "mattermost"},
+		Spec:       mmv1beta.MattermostSpec{PluginV2: &mmv1beta.PluginV2{Enabled: true}},
 	}
 	pluginCR := &mmv2alpha1.MattermostPlugin{
 		ObjectMeta: metav1.ObjectMeta{Name: "channel-export", Namespace: "mattermost"},
@@ -229,7 +230,7 @@ func TestGitOpsApprovalGateAndDigestPin(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	mm := &mmv1beta.Mattermost{
 		ObjectMeta: metav1.ObjectMeta{Name: "mm-prod", Namespace: "mattermost"},
-		Spec:       mmv1beta.MattermostSpec{Database: mmv1beta.Database{External: &mmv1beta.ExternalDatabase{Secret: "mm-db"}}},
+		Spec:       mmv1beta.MattermostSpec{PluginV2: &mmv1beta.PluginV2{Enabled: true}, Database: mmv1beta.Database{External: &mmv1beta.ExternalDatabase{Secret: "mm-db"}}},
 	}
 	dbSecret := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: "mm-db", Namespace: "mattermost"},
@@ -369,7 +370,7 @@ func TestReconcileDeploymentPreservesRestartedAtAnnotation(t *testing.T) {
 }
 
 func TestInvalidRegistryEntryIsReported(t *testing.T) {
-	mm := &mmv1beta.Mattermost{ObjectMeta: metav1.ObjectMeta{Name: "mm", Namespace: "mattermost"}}
+	mm := &mmv1beta.Mattermost{ObjectMeta: metav1.ObjectMeta{Name: "mm", Namespace: "mattermost"}, Spec: mmv1beta.MattermostSpec{PluginV2: &mmv1beta.PluginV2{Enabled: true}}}
 	p := newRunnerPlugin("mattermost", "demo", "")
 	p.Spec.HookFailPolicies = map[string]string{"UserWillLogIn": "fail_closed"}
 	r, c := newFakeReconciler(t, time.Now, mm, p)

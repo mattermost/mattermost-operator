@@ -54,6 +54,7 @@ type corePluginEntry struct {
 	DeclaredSecretKeys       []string                    `yaml:"declared_secret_keys,omitempty"`
 	EgressHosts              []string                    `yaml:"egress_hosts,omitempty"`
 	CoreMetrics              bool                        `yaml:"core_metrics,omitempty"`
+	MaxReplicas              int                         `yaml:"max_replicas,omitempty"`
 }
 
 type coreStaticYAMLFile struct {
@@ -286,6 +287,33 @@ func TestRegistryYAMLMatchesCorePluginEntry(t *testing.T) {
 	assert.Equal(t, 50, gotV2.QPSLimit)
 	assert.Equal(t, []string{"ConfigurationWillBeSaved"}, gotV1.Hooks)
 	assert.Equal(t, map[string]string{"ConfigurationWillBeSaved": "fail_open"}, gotV1.HookFailPolicies)
+}
+
+func TestRegistryMaxReplicas(t *testing.T) {
+	autoscaling := func(maxReplicas int32) *mmv2alpha1.PluginAutoscalingSpec {
+		return &mmv2alpha1.PluginAutoscalingSpec{Enabled: true, MinReplicas: int32Ptr(1), MaxReplicas: maxReplicas}
+	}
+	for name, tc := range map[string]struct {
+		spec mmv2alpha1.MattermostPluginSpec
+		want int
+	}{
+		"default":                          {want: 1},
+		"replicas":                         {spec: mmv2alpha1.MattermostPluginSpec{Replicas: int32Ptr(3)}, want: 3},
+		"spec.maxReplicas has no effect":   {spec: mmv2alpha1.MattermostPluginSpec{MaxReplicas: int32Ptr(5)}, want: 1},
+		"autoscaling":                      {spec: mmv2alpha1.MattermostPluginSpec{Autoscaling: autoscaling(4)}, want: 4},
+		"autoscaling below replicas":       {spec: mmv2alpha1.MattermostPluginSpec{Replicas: int32Ptr(3), Autoscaling: autoscaling(2)}, want: 3},
+		"autoscaling that is switched off": {spec: mmv2alpha1.MattermostPluginSpec{Autoscaling: &mmv2alpha1.PluginAutoscalingSpec{MaxReplicas: 4}}, want: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tc.spec.PluginID = "demo"
+			cm, err := BuildRegistryConfigMap(&mmv1beta.Mattermost{}, []mmv2alpha1.MattermostPlugin{{Spec: tc.spec}})
+			require.NoError(t, err)
+			var doc coreStaticYAMLFile
+			require.NoError(t, yaml.Unmarshal([]byte(cm.Data[RegistryYAMLKey]), &doc))
+			require.Len(t, doc.Plugins, 1)
+			assert.Equal(t, tc.want, doc.Plugins[0].MaxReplicas)
+		})
+	}
 }
 
 func TestBuildRegistryConfigMapSkipsInvalidEntries(t *testing.T) {

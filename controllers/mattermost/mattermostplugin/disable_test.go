@@ -18,9 +18,11 @@ import (
 	autoscalingv2 "k8s.io/api/autoscaling/v2"
 	corev1 "k8s.io/api/core/v1"
 	k8sErrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	mmv1beta "github.com/mattermost/mattermost-operator/apis/mattermost/v1beta1"
@@ -28,7 +30,7 @@ import (
 	pluginres "github.com/mattermost/mattermost-operator/pkg/plugin"
 )
 
-func TestDisabledConsolePluginKeepsAdminSettingsEnvtest(t *testing.T) {
+func TestStoppedConsolePluginKeepsAdminSettingsEnvtest(t *testing.T) {
 	cfg, c := startAPIServer(t)
 	startOperator(t, cfg)
 	ctx := t.Context()
@@ -36,7 +38,6 @@ func TestDisabledConsolePluginKeepsAdminSettingsEnvtest(t *testing.T) {
 	mm, caSecret, caBundle := setupSyncerTestFixtures(t)
 	external, dbSecret := newExternalDatabase(mm.Namespace, "postgres://mm@db/mm")
 	mm.Spec = external.Spec
-	mm.Spec.PluginV2 = &mmv1beta.PluginV2{Enabled: true}
 	require.NoError(t, c.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: mm.Namespace}}))
 	for _, obj := range []client.Object{caSecret, dbSecret, mm} {
 		require.NoError(t, c.Create(ctx, obj))
@@ -109,16 +110,37 @@ func TestDisabledConsolePluginKeepsAdminSettingsEnvtest(t *testing.T) {
 	assert.Equal(t, want, getPlugin().Spec)
 	running()
 
+	stopped := func(reason string, registryEntries int) {
+		t.Helper()
+		require.EventuallyWithT(t, func(ct *assert.CollectT) {
+			for _, obj := range children {
+				assert.True(ct, k8sErrors.IsNotFound(c.Get(ctx, key, obj)), "%T", obj)
+			}
+			assert.Len(ct, readRegistry(t, c, mm.Name), registryEntries)
+			status := getPlugin().Status
+			assert.Equal(ct, mmv2alpha1.PluginStateDisabled, status.State)
+			ready := meta.FindStatusCondition(status.Conditions, ConditionReady)
+			require.NotNil(ct, ready)
+			assert.Equal(ct, reason, ready.Reason)
+		}, 10*time.Second, 50*time.Millisecond)
+	}
+	setPluginV2 := func(enabled bool) {
+		t.Helper()
+		require.EventuallyWithT(t, func(ct *assert.CollectT) {
+			require.NoError(ct, c.Get(ctx, client.ObjectKeyFromObject(mm), mm))
+			mm.Spec.PluginV2 = &mmv1beta.PluginV2{Enabled: enabled}
+			require.NoError(ct, c.Update(ctx, mm))
+		}, 10*time.Second, 50*time.Millisecond)
+	}
+	setPluginV2(false)
+	stopped("PluginV2NotEnabled", 1)
+	setPluginV2(true)
+	running()
+
 	disabled := plugin
 	disabled.Enabled = false
 	sync(disabled)
-	require.EventuallyWithT(t, func(ct *assert.CollectT) {
-		for _, obj := range children {
-			assert.True(ct, k8sErrors.IsNotFound(c.Get(ctx, key, obj)), "%T", obj)
-		}
-		assert.Empty(ct, readRegistry(t, c, mm.Name))
-		assert.Equal(ct, mmv2alpha1.PluginStateDisabled, getPlugin().Status.State)
-	}, 10*time.Second, 50*time.Millisecond)
+	stopped("Disabled", 0)
 
 	sync(plugin)
 	assert.Equal(t, want, getPlugin().Spec)
@@ -139,4 +161,17 @@ func TestDisabledConsolePluginKeepsAdminSettingsEnvtest(t *testing.T) {
 	// Core also lists disabled plugins that never ran in a pod.
 	sync(disabled)
 	assert.True(t, k8sErrors.IsNotFound(c.Get(ctx, key, &mmv2alpha1.MattermostPlugin{})))
+}
+
+func TestInProcessPluginDoesNotNeedPluginV2(t *testing.T) {
+	mm := &mmv1beta.Mattermost{ObjectMeta: metav1.ObjectMeta{Name: "mm", Namespace: "mattermost"}}
+	p := newRunnerPlugin("mattermost", "demo", "")
+	p.Spec.Placement = mmv2alpha1.PluginPlacementInProcess
+	r, c := newFakeReconciler(t, time.Now, mm, p)
+	key := client.ObjectKeyFromObject(p)
+
+	_, err := r.Reconcile(t.Context(), ctrl.Request{NamespacedName: key})
+	require.NoError(t, err)
+	require.NoError(t, c.Get(t.Context(), key, p))
+	assert.Equal(t, mmv2alpha1.PluginStateReady, p.Status.State)
 }
