@@ -240,18 +240,14 @@ func (s *DesiredStateSyncer) SyncInstallation(ctx context.Context, mm *mmv1beta.
 		}
 	}
 
-	activeDesiredIDs := make(map[string]struct{}, len(resp.Plugins))
+	installedIDs := make(map[string]struct{}, len(resp.Plugins))
 
 	for _, dp := range resp.Plugins {
 		if strings.TrimSpace(dp.PluginID) == "" {
 			s.Log.Info("Skipping desired plugin entry with empty plugin_id")
 			continue
 		}
-		if !dp.Enabled {
-			continue
-		}
-
-		activeDesiredIDs[dp.PluginID] = struct{}{}
+		installedIDs[dp.PluginID] = struct{}{}
 		crName := mmv2alpha1.ResourceName(dp.PluginID)
 
 		// GitOps precedence: never modify a CR without managed-by=console, whether it matches
@@ -266,6 +262,12 @@ func (s *DesiredStateSyncer) SyncInstallation(ctx context.Context, mm *mmv1beta.
 				"existingCR", existing.Name,
 				"managedBy", existing.Labels[mmv2alpha1.LabelManagedBy],
 				"namespace", mm.Namespace)
+			continue
+		}
+		if !dp.Enabled {
+			if err := s.disablePlugin(ctx, byPluginID[dp.PluginID]); err != nil {
+				return err
+			}
 			continue
 		}
 
@@ -305,8 +307,7 @@ func (s *DesiredStateSyncer) SyncInstallation(ctx context.Context, mm *mmv1beta.
 			continue
 		}
 
-		// Core never sends a network policy, so this one is the admin's.
-		desiredSpec.NetworkPolicy = existing.Spec.NetworkPolicy
+		keepAdminSettings(&desiredSpec, &existing.Spec)
 		specChanged := !apiequality.Semantic.DeepEqual(existing.Spec, desiredSpec)
 		approvedHashChanged := existing.Annotations[pluginres.AnnotationCoreApprovedPermissionsSHA256] != approvedHash
 		if specChanged || approvedHashChanged {
@@ -325,12 +326,12 @@ func (s *DesiredStateSyncer) SyncInstallation(ctx context.Context, mm *mmv1beta.
 		}
 	}
 
-	// Prune console CRs that Core removed or disabled. Other CRs are never deleted.
+	// Prune console CRs of plugins that were removed. Other CRs are never deleted.
 	for _, existing := range ownedByMM {
 		if !existing.IsConsoleManaged() {
 			continue
 		}
-		if _, stillDesired := activeDesiredIDs[existing.Spec.PluginID]; !stillDesired {
+		if _, installed := installedIDs[existing.Spec.PluginID]; !installed {
 			if err := s.Client.Delete(ctx, existing); err != nil && !k8sErrors.IsNotFound(err) {
 				return fmt.Errorf("delete console MattermostPlugin %q: %w", existing.Name, err)
 			}
@@ -340,6 +341,42 @@ func (s *DesiredStateSyncer) SyncInstallation(ctx context.Context, mm *mmv1beta.
 	}
 
 	return nil
+}
+
+// disablePlugin keeps the CR, because it holds the settings of the cluster admin.
+func (s *DesiredStateSyncer) disablePlugin(ctx context.Context, existing *mmv2alpha1.MattermostPlugin) error {
+	if existing == nil || existing.Spec.Disabled {
+		return nil
+	}
+	updated := existing.DeepCopy()
+	updated.Spec.Disabled = true
+	if err := s.Client.Update(ctx, updated); err != nil {
+		return fmt.Errorf("disable console MattermostPlugin %q: %w", existing.Name, err)
+	}
+	s.Log.Info("Disabled console-managed MattermostPlugin CR",
+		"pluginID", existing.Spec.PluginID, "name", existing.Name, "namespace", existing.Namespace)
+	return nil
+}
+
+// keepAdminSettings copies the settings that Core never sends, which are the cluster admin's.
+func keepAdminSettings(desired, existing *mmv2alpha1.MattermostPluginSpec) {
+	desired.ImagePullPolicy = existing.ImagePullPolicy
+	desired.ImagePullSecrets = existing.ImagePullSecrets
+	desired.Autoscaling = existing.Autoscaling
+	desired.OnInstall = existing.OnInstall
+	desired.HasClosedGuard = existing.HasClosedGuard
+	desired.Resources = existing.Resources
+	desired.StaticFilters = existing.StaticFilters
+	desired.NetworkPolicy = existing.NetworkPolicy
+	desired.TLS = existing.TLS
+	desired.Proxy = existing.Proxy
+	desired.SecretRefs = existing.SecretRefs
+	desired.Env = existing.Env
+	// The API server refuses these for any other plugin.
+	if desired.Runtime == mmv2alpha1.PluginRuntimeNative && desired.Database.Access == mmv2alpha1.PluginDatabaseAccessAllTables {
+		desired.Database.ConnectionLimit = existing.Database.ConnectionLimit
+		desired.Database.PoolerSecretRef = existing.Database.PoolerSecretRef
+	}
 }
 
 func (s *DesiredStateSyncer) buildDesiredSpec(mm *mmv1beta.Mattermost, dp DesiredPlugin) (mmv2alpha1.MattermostPluginSpec, error) {

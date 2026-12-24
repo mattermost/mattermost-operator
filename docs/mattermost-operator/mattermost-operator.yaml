@@ -2401,6 +2401,12 @@ spec:
                 items:
                   type: string
                 type: array
+              disabled:
+                description: |-
+                  Disabled stops the plugin and removes it from Mattermost's plugin registry, but keeps this
+                  resource and its settings. For a plugin installed from the System Console it follows the
+                  plugin's switch there.
+                type: boolean
               egressHosts:
                 description: |-
                   EgressHosts lists the external hosts that the plugin's manifest declares: a host name, "*." and
@@ -2628,7 +2634,7 @@ spec:
               networkPolicy:
                 description: |-
                   NetworkPolicy configures Layer 3 allow-only ingress/egress enforcement. For a plugin installed
-                  from the System Console it can be set here, and is kept until the plugin is disabled or removed.
+                  from the System Console it can be set here, and is kept until the plugin is removed.
                 properties:
                   customPolicy:
                     description: CustomPolicy supplies a complete NetworkPolicySpec

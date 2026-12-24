@@ -427,13 +427,16 @@ func TestBuildPluginDeploymentWithBundleLoader(t *testing.T) {
 		initEnv[e.Name] = e.Value
 	}
 	assert.Equal(t, map[string]string{
-		"PLUGIN_BUNDLE_URL":      bundleURL,
-		"PLUGIN_BUNDLE_SHA256":   bundleSHA,
-		"PLUGIN_BUNDLE_DIR":      MountPathPluginBundle,
-		"PLUGIN_EXECUTABLE_LINK": "/run/plugin-bundle/.executable",
-		"PLUGIN_TLS_CERT":        MountPathTLS + "/tls.crt",
-		"PLUGIN_TLS_KEY":         MountPathTLS + "/tls.key",
-		"PLUGIN_TLS_CA":          MountPathTLS + "/ca.crt",
+		"PLUGIN_BUNDLE_URL":             bundleURL,
+		"PLUGIN_BUNDLE_SHA256":          bundleSHA,
+		"PLUGIN_BUNDLE_DIR":             MountPathPluginBundle,
+		"PLUGIN_EXECUTABLE_LINK":        "/run/plugin-bundle/.executable",
+		"PLUGIN_ROOT_LINK":              "/run/plugin-bundle/.root",
+		"PLUGIN_TLS_CERT":               MountPathTLS + "/tls.crt",
+		"PLUGIN_TLS_KEY":                MountPathTLS + "/tls.key",
+		"PLUGIN_TLS_CA":                 MountPathTLS + "/ca.crt",
+		"PLUGIN_MAX_COMPRESSED_BYTES":   "268435456",
+		"PLUGIN_MAX_UNCOMPRESSED_BYTES": "1073741824",
 	}, initEnv)
 
 	require.NotNil(t, initC.SecurityContext)
@@ -458,6 +461,9 @@ func TestBuildPluginDeploymentWithBundleLoader(t *testing.T) {
 	for _, v := range podSpec.Volumes {
 		if v.Name == PluginBundleVolumeName && v.EmptyDir != nil {
 			foundBundleVol = true
+			require.NotNil(t, v.EmptyDir.SizeLimit)
+			assert.Equal(t, int64(256<<20+1<<30), v.EmptyDir.SizeLimit.Value(),
+				"the volume needs room for the largest archive and its extracted files at once")
 		}
 	}
 	assert.True(t, foundBundleVol, "Deployment must declare plugin-bundle emptyDir volume")
@@ -496,6 +502,7 @@ func TestBuildPluginDeploymentWithBundleLoader(t *testing.T) {
 		mainEnv[e.Name] = e.Value
 	}
 	assert.NotContains(t, mainEnv, EnvPluginV1Supervise)
+	assert.Equal(t, "/run/plugin-bundle/.root", mainEnv[EnvPluginBundleDir])
 }
 
 func TestBuildPluginDeploymentV1RunnerBundle(t *testing.T) {

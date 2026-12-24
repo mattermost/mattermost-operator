@@ -115,7 +115,7 @@ func BuildRegistryConfigMap(mm *mmv1beta.Mattermost, plugins []mmv2alpha1.Matter
 	entries := make([]RegistryEntry, 0, len(plugins))
 	for i := range plugins {
 		p := &plugins[i]
-		if p.DeletionTimestamp != nil {
+		if p.DeletionTimestamp != nil || p.Spec.Disabled {
 			continue
 		}
 		if err := ValidateRegistryEntry(p); err != nil {

@@ -68,6 +68,7 @@ const (
 	PluginStateReady            PluginState = "ready"
 	PluginStateFailed           PluginState = "failed"
 	PluginStateApprovalRequired PluginState = "approvalRequired"
+	PluginStateDisabled         PluginState = "disabled"
 )
 
 const (
@@ -330,6 +331,12 @@ type MattermostPluginSpec struct {
 	// MattermostRef references the parent Mattermost installation in the same namespace.
 	MattermostRef corev1.LocalObjectReference `json:"mattermostRef"`
 
+	// Disabled stops the plugin and removes it from Mattermost's plugin registry, but keeps this
+	// resource and its settings. For a plugin installed from the System Console it follows the
+	// plugin's switch there.
+	// +optional
+	Disabled bool `json:"disabled,omitempty"`
+
 	// Placement selects per-plugin placement ("remote" or "inProcess").
 	// +kubebuilder:default=remote
 	// +optional
@@ -467,7 +474,7 @@ type MattermostPluginSpec struct {
 	Database PluginDatabaseSpec `json:"database,omitempty"`
 
 	// NetworkPolicy configures Layer 3 allow-only ingress/egress enforcement. For a plugin installed
-	// from the System Console it can be set here, and is kept until the plugin is disabled or removed.
+	// from the System Console it can be set here, and is kept until the plugin is removed.
 	// +optional
 	NetworkPolicy PluginNetworkPolicySpec `json:"networkPolicy,omitempty"`
 

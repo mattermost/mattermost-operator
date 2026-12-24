@@ -26,6 +26,9 @@ const (
 	defaultPreStopSec int64 = 10
 	defaultTermGrace  int64 = 60
 	secretFileMode    int32 = 0400
+
+	loaderMaxPackedBytes   = 256 << 20 // Core serves nothing larger.
+	loaderMaxUnpackedBytes = 1 << 30
 )
 
 // BuildServiceAccount returns a dedicated zero-RBAC ServiceAccount with token automount disabled.
@@ -71,7 +74,8 @@ func BuildDeploymentWithImages(p *mmv2alpha1.MattermostPlugin, tlsSecretName str
 
 	// A pod that exceeds a volume's size limit is evicted, and v1 plugins have no limit today.
 	isRunner := p.IsRunner()
-	tmpLimit, bundleLimit := "128Mi", "256Mi"
+	// The bundle's volume holds the archive and the extracted files at the same time.
+	tmpLimit, bundleLimit := "128Mi", strconv.Itoa(loaderMaxPackedBytes+loaderMaxUnpackedBytes)
 	if isRunner {
 		tmpLimit, bundleLimit = "", ""
 	}
@@ -152,7 +156,12 @@ func BuildDeploymentWithImages(p *mmv2alpha1.MattermostPlugin, tlsSecretName str
 			MountPath: MountPathPluginBundle,
 			ReadOnly:  true,
 		})
-		env = append(env, corev1.EnvVar{Name: EnvPluginBundleDir, Value: MountPathPluginBundle})
+		// The runner finds the plugin's directory itself. A native plugin expects its files right here.
+		pluginDir := PathPluginRoot
+		if isRunner {
+			pluginDir = MountPathPluginBundle
+		}
+		env = append(env, corev1.EnvVar{Name: EnvPluginBundleDir, Value: pluginDir})
 		if isRunner {
 			env = append(env,
 				corev1.EnvVar{Name: EnvLoaderBundleDir, Value: MountPathPluginBundle},
@@ -173,16 +182,15 @@ func BuildDeploymentWithImages(p *mmv2alpha1.MattermostPlugin, tlsSecretName str
 			{Name: EnvLoaderTLSCert, Value: MountPathTLS + "/tls.crt"},
 			{Name: EnvLoaderTLSKey, Value: MountPathTLS + "/tls.key"},
 			{Name: EnvLoaderTLSCA, Value: MountPathTLS + "/ca.crt"},
+			// Many plugins exceed the loader's own defaults of 128 and 256 MiB.
+			{Name: EnvLoaderMaxPacked, Value: strconv.Itoa(loaderMaxPackedBytes)},
+			{Name: EnvLoaderMaxUnpacked, Value: strconv.Itoa(loaderMaxUnpackedBytes)},
+		}
+		if !isRunner {
+			loaderEnv = append(loaderEnv, corev1.EnvVar{Name: EnvLoaderRootLink, Value: PathPluginRoot})
 		}
 		if containerCommand != nil {
 			loaderEnv = append(loaderEnv, corev1.EnvVar{Name: EnvLoaderExecutableLink, Value: PathPluginExecutable})
-		}
-		if isRunner {
-			// Agents, Boards and Legal Hold exceed the loader's default of 128 MiB. Core serves up to 256 MiB.
-			loaderEnv = append(loaderEnv,
-				corev1.EnvVar{Name: EnvLoaderMaxPacked, Value: strconv.Itoa(256 << 20)},
-				corev1.EnvVar{Name: EnvLoaderMaxUnpacked, Value: strconv.Itoa(1 << 30)},
-			)
 		}
 
 		initContainers = append(initContainers, corev1.Container{

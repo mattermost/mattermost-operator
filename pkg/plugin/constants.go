@@ -34,7 +34,10 @@ const (
 	MountPathBundle        = "/var/run/mattermost/bundle"
 	MountPathPluginBundle  = "/run/plugin-bundle"
 	// PathPluginExecutable is where the loader links the plugin's executable for the node's architecture.
-	PathPluginExecutable    = MountPathPluginBundle + "/.executable"
+	PathPluginExecutable = MountPathPluginBundle + "/.executable"
+	// PathPluginRoot is where the loader links the directory with the plugin manifest. An archive may
+	// have a top-level directory of any name, or none.
+	PathPluginRoot          = MountPathPluginBundle + "/.root"
 	MountPathRunnerWorkDir  = "/var/run/mattermost/work"
 	MountPathPluginRegistry = "/var/run/mattermost/plugin-registry"
 
@@ -55,6 +58,7 @@ const (
 	EnvLoaderTLSCA        = "PLUGIN_TLS_CA"
 	// EnvLoaderExecutableLink makes the loader look up the executable in the plugin manifest.
 	EnvLoaderExecutableLink = "PLUGIN_EXECUTABLE_LINK"
+	EnvLoaderRootLink       = "PLUGIN_ROOT_LINK"
 
 	// Environment variable names shared with the Core SDK and plugin-runner.
 	EnvPluginMode        = "MM_PLUGIN_MODE"

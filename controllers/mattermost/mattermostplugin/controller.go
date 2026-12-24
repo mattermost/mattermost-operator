@@ -156,6 +156,10 @@ func (r *MattermostPluginReconciler) Reconcile(ctx context.Context, req ctrl.Req
 			fmt.Sprintf("Set spec.pluginV2.enabled=true on Mattermost %q; until then the plugin cannot connect to it", mm.Name))
 	}
 
+	if p.Spec.Disabled {
+		return r.reconcileDisabled(ctx, p, mm)
+	}
+
 	// A missing approval stops the plugin. The other gates below leave existing replicas running.
 	approvalReason, approvalMessage := pluginres.MissingApproval(p)
 	if approvalReason == pluginres.ReasonPrivilegedApprovalRequired {
@@ -362,6 +366,26 @@ func (r *MattermostPluginReconciler) blockRollout(ctx context.Context, p *mmv2al
 func (r *MattermostPluginReconciler) blockDatabase(ctx context.Context, p *mmv2alpha1.MattermostPlugin, reason, msg string) (ctrl.Result, error) {
 	r.setCondition(p, ConditionDBReady, metav1.ConditionFalse, reason, msg)
 	return r.blockRollout(ctx, p, mmv2alpha1.PluginStateFailed, reason, msg)
+}
+
+func (r *MattermostPluginReconciler) reconcileDisabled(ctx context.Context, p *mmv2alpha1.MattermostPlugin, mm *mmv1beta.Mattermost) (ctrl.Result, error) {
+	if err := r.stopPlugin(ctx, p); err != nil {
+		return ctrl.Result{}, fmt.Errorf("stop disabled plugin: %w", err)
+	}
+	key := types.NamespacedName{Name: mmv2alpha1.ResourceName(p.Spec.PluginID), Namespace: p.Namespace}
+	for _, obj := range []client.Object{&policyv1.PodDisruptionBudget{}, &autoscalingv2.HorizontalPodAutoscaler{}, &corev1.Service{}} {
+		if err := r.deleteIfOwned(ctx, p, key, obj); client.IgnoreNotFound(err) != nil {
+			return ctrl.Result{}, fmt.Errorf("clean up disabled plugin: %w", err)
+		}
+	}
+	if err := r.reconcileRegistryConfigMap(ctx, mm); err != nil {
+		return ctrl.Result{}, fmt.Errorf("reconcile registry ConfigMap: %w", err)
+	}
+	// The other conditions describe a plugin that runs or is meant to.
+	p.Status.Conditions = slices.DeleteFunc(p.Status.Conditions, func(c metav1.Condition) bool {
+		return c.Type != ConditionReady && c.Type != ConditionPluginV2Enabled
+	})
+	return r.blockRollout(ctx, p, mmv2alpha1.PluginStateDisabled, "Disabled", "The plugin is disabled")
 }
 
 // stopPlugin deletes everything that runs the plugin's code. The NetworkPolicy stays, because the

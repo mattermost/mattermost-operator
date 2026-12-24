@@ -191,8 +191,13 @@ func TestDesiredStateSyncerCreateUpdateDeleteOverMTLS(t *testing.T) {
 		},
 	})
 	require.NoError(t, syncer.SyncInstallation(ctx, mm))
+	require.NoError(t, k8sClient.Get(ctx, crKey, cr))
+	assert.True(t, cr.Spec.Disabled)
+
+	desired.Store(DesiredPluginsResponse{Revision: 4})
+	require.NoError(t, syncer.SyncInstallation(ctx, mm))
 	err := k8sClient.Get(ctx, crKey, &mmv2alpha1.MattermostPlugin{})
-	assert.True(t, k8sErrors.IsNotFound(err), "Console-managed CR must be deleted when removed/disabled in Core")
+	assert.True(t, k8sErrors.IsNotFound(err), "Console-managed CR must be deleted when the plugin is removed in Core")
 }
 
 func TestDesiredStateSyncerAllowConsoleInstallsFalse(t *testing.T) {

@@ -102,6 +102,7 @@ func TestCoreAndSDKContractConstants(t *testing.T) {
 	assert.Equal(t, "PLUGIN_BUNDLE_SHA256", EnvLoaderBundleSHA256)
 	assert.Equal(t, "PLUGIN_BUNDLE_DIR", EnvLoaderBundleDir)
 	assert.Equal(t, "PLUGIN_EXECUTABLE_LINK", EnvLoaderExecutableLink)
+	assert.Equal(t, "PLUGIN_ROOT_LINK", EnvLoaderRootLink)
 	assert.Equal(t, "PLUGIN_TLS_CERT", EnvLoaderTLSCert)
 	assert.Equal(t, "PLUGIN_TLS_KEY", EnvLoaderTLSKey)
 	assert.Equal(t, "PLUGIN_TLS_CA", EnvLoaderTLSCA)
