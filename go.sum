@@ -208,8 +208,8 @@ github.com/magiconair/properties v1.8.0/go.mod h1:PppfXfuXeibc/6YijjN8zIbojt8czP
 github.com/mailru/easyjson v0.0.0-20160728113105-d5b7844b561a/go.mod h1:C1wdFJiN94OJF2b5HbByQZoLdCWB1Yqtg26g4irojpc=
 github.com/mattermost/blubr v0.1.0 h1:81aSHmygomp7Ac/5hamIBfoKtXfcG0Tto4jwgvY+Dzo=
 github.com/mattermost/blubr v0.1.0/go.mod h1:zLUGIjaU6dU+Nl875EtX2/XNW21TctNHnWJ0XYOAMho=
-github.com/mattermost/mattermost/server/public/pluginv2 v0.0.0-20261224094038-f65294413a7e h1:b9W88U4V7hG9VOaFGOAmLVZlL+t1HpQD3mubvx3soCk=
-github.com/mattermost/mattermost/server/public/pluginv2 v0.0.0-20261224094038-f65294413a7e/go.mod h1:7ffTj4IUEeA6DPRQ4jLv+hXWgu45uDpQWY+DG6lW2gI=
+github.com/mattermost/mattermost/server/public/pluginv2 v0.0.0-20261225000740-841270f3a761 h1:pf2OWmEjBDrpq7n9EcYCbfwEIXsi+2Mc6j51bsRGWKQ=
+github.com/mattermost/mattermost/server/public/pluginv2 v0.0.0-20261225000740-841270f3a761/go.mod h1:7ffTj4IUEeA6DPRQ4jLv+hXWgu45uDpQWY+DG6lW2gI=
 github.com/mattn/go-colorable v0.1.4/go.mod h1:U0ppj6V5qS13XJ6of8GYAs25YV2eR4EVcfRqFIhoBtE=
 github.com/mattn/go-colorable v0.1.7/go.mod h1:u6P/XSegPjTcexA+o6vUJrdnUu04hMope9wVRipJSqc=
 github.com/mattn/go-colorable v0.1.16 h1:+2YjeAe7xP1OQbZW1jERPWWCDLlNqFNCvjiqGiAt84A=
