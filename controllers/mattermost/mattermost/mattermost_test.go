@@ -156,6 +156,26 @@ func TestCheckMattermost(t *testing.T) {
 		err = reconciler.Client.Delete(context.TODO(), sa)
 		require.NoError(t, err)
 
+		// A manually created ServiceAccount without annotations (EKS Pod
+		// Identity) is left as is.
+		sa = &corev1.ServiceAccount{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      mmName,
+				Namespace: mmNamespace,
+			},
+		}
+		err = reconciler.Client.Create(context.TODO(), sa)
+		require.NoError(t, err)
+		err = reconciler.checkMattermostSA(mm, logger)
+		assert.NoError(t, err)
+		found = &corev1.ServiceAccount{}
+		err = reconciler.Client.Get(context.TODO(), types.NamespacedName{Name: mmName, Namespace: mmNamespace}, found)
+		require.NoError(t, err)
+		assert.Empty(t, found.Annotations)
+		assert.Empty(t, found.Labels)
+		err = reconciler.Client.Delete(context.TODO(), sa)
+		require.NoError(t, err)
+
 		mm.Spec.FileStore.External = nil
 
 		err = reconciler.checkMattermostSA(mm, logger)

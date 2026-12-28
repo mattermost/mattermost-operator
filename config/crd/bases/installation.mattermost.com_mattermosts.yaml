@@ -357,9 +357,16 @@ spec:
                         description: |-
                           Optionally use the Mattermost service account's workload identity instead of
                           static credentials to access the file store. The service account must be
-                          created manually and annotated with either "eks.amazonaws.com/role-arn"
-                          (AWS IAM Roles for Service Accounts) or "azure.workload.identity/client-id"
-                          (Azure Workload Identity).
+                          created manually, with the same name and namespace as the Mattermost
+                          resource. Supported setups:
+                          - AWS IAM Roles for Service Accounts: the "eks.amazonaws.com/role-arn"
+                            annotation on the service account.
+                          - Azure Workload Identity: the "azure.workload.identity/client-id"
+                            annotation on the service account, plus the pod label described below.
+                          - Amazon EKS Pod Identity: a pod identity association for the Mattermost
+                            resource's namespace and name. No annotation is needed. Don't also add
+                            "eks.amazonaws.com/role-arn", because web identity credentials take
+                            precedence over Pod Identity.
                           The operator always configures the S3 driver. To use Azure Blob Storage, set
                           MM_FILESETTINGS_DRIVERNAME=azureblob and the Azure file settings in mattermostEnv.
                           Azure Workload Identity also requires the pod label
