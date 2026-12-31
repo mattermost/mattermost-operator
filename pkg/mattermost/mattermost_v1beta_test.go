@@ -1217,6 +1217,43 @@ func TestGenerateDeploymentV1BetaClusterEnv(t *testing.T) {
 	}
 }
 
+// A clustered installation must get exactly the container env list that
+// v1.25.10 generated. Any reorder changes the pod template and rolls every
+// pod on upgrade. The expected list was produced by v1.25.10 with these inputs.
+func TestGenerateDeploymentV1BetaClusteredEnvOrderMatchesV1_25_10(t *testing.T) {
+	replicas := int32(3)
+	mattermost := &mmv1beta.Mattermost{
+		ObjectMeta: metav1.ObjectMeta{Name: "mm", Namespace: "default"},
+		Spec:       mmv1beta.MattermostSpec{Replicas: &replicas},
+	}
+
+	deployment := GenerateDeploymentV1Beta(mattermost, &MySQLDBConfig{}, NewOperatorManagedFileStoreInfo(mattermost, "minio-secret", "http://minio"), "mm", "mm.example.com", "service-account", "mattermost/mattermost-enterprise-edition:10.0")
+	require.NotNil(t, deployment)
+
+	want := []string{
+		"MYSQL_USERNAME",
+		"MYSQL_PASSWORD",
+		"MM_SQLSETTINGS_DATASOURCEREPLICAS",
+		"MM_CONFIG",
+		"MM_FILESETTINGS_DRIVERNAME",
+		"MM_FILESETTINGS_AMAZONS3BUCKET",
+		"MM_FILESETTINGS_AMAZONS3ENDPOINT",
+		"MM_FILESETTINGS_AMAZONS3SSL",
+		"MM_FILESETTINGS_AMAZONS3ACCESSKEYID",
+		"MM_FILESETTINGS_AMAZONS3SECRETACCESSKEY",
+		"MM_PLUGINSETTINGS_ENABLEUPLOADS",
+		"MM_METRICSSETTINGS_ENABLE",
+		"MM_METRICSSETTINGS_LISTENADDRESS",
+		"MM_CLUSTERSETTINGS_ENABLE",
+		"MM_CLUSTERSETTINGS_CLUSTERNAME",
+		"MM_INSTALL_TYPE",
+		"MM_SERVICESETTINGS_SITEURL",
+		"MM_FILESETTINGS_MAXFILESIZE",
+	}
+	env := mmv1beta.GetMattermostAppContainerFromDeployment(deployment).Env
+	assert.Equal(t, want, envVarNames(env))
+}
+
 func TestGenerateDeployment_V1Beta_UnmanagedDatabase(t *testing.T) {
 	mattermost := &mmv1beta.Mattermost{
 		ObjectMeta: metav1.ObjectMeta{Name: "mm", Namespace: "default"},
