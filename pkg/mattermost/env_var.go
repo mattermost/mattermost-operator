@@ -10,6 +10,11 @@ func generalMattermostEnvVars(siteURL string) []corev1.EnvVar {
 	return generalMattermostEnvVarsForReplicas(siteURL, true)
 }
 
+// generalMattermostEnvVarsForReplicas returns the general Mattermost env vars.
+// The order is part of the pod template: changing it changes the template and
+// rolls every Mattermost pod on upgrade, even when the values are the same.
+// With clustering enabled it must stay identical to the list from before
+// clustering became conditional.
 func generalMattermostEnvVarsForReplicas(siteURL string, enableClustering bool) []corev1.EnvVar {
 	envs := []corev1.EnvVar{
 		{
@@ -23,10 +28,6 @@ func generalMattermostEnvVarsForReplicas(siteURL string, enableClustering bool) 
 		{
 			Name:  "MM_METRICSSETTINGS_LISTENADDRESS",
 			Value: ":8067",
-		},
-		{
-			Name:  "MM_INSTALL_TYPE",
-			Value: "kubernetes-operator",
 		},
 	}
 
@@ -42,6 +43,11 @@ func generalMattermostEnvVarsForReplicas(siteURL string, enableClustering bool) 
 			},
 		)
 	}
+
+	envs = append(envs, corev1.EnvVar{
+		Name:  "MM_INSTALL_TYPE",
+		Value: "kubernetes-operator",
+	})
 
 	if siteURL != "" {
 		envs = append(envs, corev1.EnvVar{
