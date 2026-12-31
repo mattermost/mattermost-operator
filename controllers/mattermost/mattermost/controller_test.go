@@ -378,9 +378,38 @@ func TestReconcile(t *testing.T) {
 
 		err = c.Create(context.TODO(), sa)
 		require.NoError(t, err)
-		_, err = r.checkExternalFileStore(mm, logger)
-		require.Error(t, err)
-		require.Equal(t, `service account must have one of the "eks.amazonaws.com/role-arn" or "azure.workload.identity/client-id" annotations if fileStore.external.useServiceAccount is true`, err.Error())
+
+		// EKS Pod Identity binds the IAM role through the EKS API, so the
+		// ServiceAccount has no annotation.
+		t.Run("no annotation (EKS Pod Identity)", func(t *testing.T) {
+			var fsConfig mattermostApp.FileStoreConfig
+			fsConfig, err = r.checkExternalFileStore(mm, logger)
+			require.NoError(t, err)
+			require.IsType(t, &mattermostApp.ExternalFileStore{}, fsConfig)
+
+			// Same arguments as checkMattermostDeployment.
+			deployment := mattermostApp.GenerateDeploymentV1Beta(
+				mm,
+				&mattermostApp.UnmanagedDBConfig{},
+				fsConfig,
+				mm.Name,
+				mm.GetIngressHost(),
+				mm.Name,
+				mm.GetImageName(),
+			)
+			assert.Equal(t, mmName, deployment.Spec.Template.Spec.ServiceAccountName)
+
+			envs := map[string]corev1.EnvVar{}
+			for _, env := range deployment.Spec.Template.Spec.Containers[0].Env {
+				envs[env.Name] = env
+			}
+			assert.Equal(t, "test-bucket", envs["MM_FILESETTINGS_AMAZONS3BUCKET"].Value)
+			assert.Equal(t, "http://minio", envs["MM_FILESETTINGS_AMAZONS3ENDPOINT"].Value)
+			// No static credentials, so Mattermost uses the AWS credential chain.
+			assert.NotContains(t, envs, "MM_FILESETTINGS_AMAZONS3ACCESSKEYID")
+			assert.NotContains(t, envs, "MM_FILESETTINGS_AMAZONS3SECRETACCESSKEY")
+		})
+
 		err = c.Delete(context.TODO(), sa)
 		require.NoError(t, err)
 
