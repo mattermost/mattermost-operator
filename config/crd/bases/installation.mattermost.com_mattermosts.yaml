@@ -223,8 +223,9 @@ spec:
                         type: string
                       useServiceAccount:
                         description: |-
-                          Optionally use the Mattermost service account's workload identity (AWS IRSA or
-                          Azure Workload Identity) instead of static credentials to access the file store.
+                          Optionally use the Mattermost service account's workload identity (AWS IRSA,
+                          Azure Workload Identity or Amazon EKS Pod Identity) instead of static
+                          credentials to access the file store.
                         type: boolean
                     type: object
                   externalVolume:

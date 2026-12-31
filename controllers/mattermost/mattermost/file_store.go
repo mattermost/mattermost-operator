@@ -46,8 +46,10 @@ const (
 )
 
 // workloadIdentityAnnotations lists the ServiceAccount annotations that
-// indicate a cloud workload identity is configured. Any one of them is
-// sufficient when fileStore.external.useServiceAccount is true.
+// indicate a cloud workload identity is configured in Kubernetes. None of them
+// is required when fileStore.external.useServiceAccount is true: some
+// identities, such as Amazon EKS Pod Identity, are bound outside Kubernetes
+// and leave no annotation on the ServiceAccount.
 var workloadIdentityAnnotations = []string{
 	awsIRSARoleARNAnnotation,
 	azureWorkloadIdentityClientIDAnnotation,
@@ -73,9 +75,10 @@ func (r *MattermostReconciler) checkExternalFileStore(mattermost *mmv1beta.Matte
 		}
 
 		if !hasWorkloadIdentityAnnotation(current) {
-			return nil, fmt.Errorf(
-				`service account must have one of the %q or %q annotations if fileStore.external.useServiceAccount is true`,
-				awsIRSARoleARNAnnotation, azureWorkloadIdentityClientIDAnnotation,
+			reqLogger.Info(
+				"Service account has none of the known workload identity annotations; assuming the identity is configured outside Kubernetes (for example, EKS Pod Identity)",
+				"serviceAccount", current.Name,
+				"knownAnnotations", workloadIdentityAnnotations,
 			)
 		}
 
